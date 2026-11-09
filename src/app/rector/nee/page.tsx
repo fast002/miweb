@@ -50,6 +50,15 @@ export default function EstudiantesNeePage() {
   const [modalFiltroJornada, setModalFiltroJornada] = useState('TODAS')
   const [modalFiltroGrado, setModalFiltroGrado] = useState('TODOS')
 
+  // Catálogo base con Educación Inicial y Preparatoria
+  const gradosEGB = [
+    'Inicial 1', 'Inicial 2', '1ero Grado EGB',
+    '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB',
+    '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB',
+    '8vo EGB', '9no EGB', '10mo EGB',
+    '1ro BGU', '2do BGU', '3ro BGU'
+  ]
+
   useEffect(() => {
     cargarDatosIniciales()
   }, [])
@@ -184,7 +193,6 @@ export default function EstudiantesNeePage() {
     setRegistroIdEditando(item.id)
     setEstudianteSeleccionadoId(item.estudiante_id)
 
-    // Evaluar si la dificultad es estándar o personalizada ("Otra: ...")
     if (item.tipo_dificultad && item.tipo_dificultad.startsWith('Otra: ')) {
       setTipoDificultad('Otra Necesidad Educativa Específica')
       setOtraDificultadEspecifica(item.tipo_dificultad.replace('Otra: ', ''))
@@ -217,7 +225,6 @@ export default function EstudiantesNeePage() {
 
     try {
       if (modoEdicion) {
-        // Actualizar registro existente
         const { error } = await supabase
           .from('seguimiento_nee')
           .update({
@@ -233,7 +240,6 @@ export default function EstudiantesNeePage() {
         if (error) throw error
         setMensaje({ tipo: 'exito', texto: 'Ficha de seguimiento actualizada correctamente.' })
       } else {
-        // Crear nuevo registro
         const { error } = await supabase.from('seguimiento_nee').insert([{
           institucion_id: institucionId,
           estudiante_id: estudianteSeleccionadoId,
@@ -367,7 +373,20 @@ export default function EstudiantesNeePage() {
     ventana.document.close()
   }
 
-  const gradosDisponibles = Array.from(new Set(estudiantesActivos.map(e => e.grado_curso))).sort()
+  // Ordenamiento pedagógico exacto de los grados
+  const gradosDisponibles = Array.from(
+    new Set([
+      ...gradosEGB,
+      ...estudiantesActivos.map(e => e.grado_curso)
+    ].filter(Boolean))
+  ).sort((a, b) => {
+    const indexA = gradosEGB.indexOf(a)
+    const indexB = gradosEGB.indexOf(b)
+    if (indexA !== -1 && indexB !== -1) return indexA - indexB
+    if (indexA !== -1) return -1
+    if (indexB !== -1) return 1
+    return a.localeCompare(b)
+  })
 
   const registrosFiltrados = registrosNee.filter((r) => {
     const est = r.estudiantes || {}
@@ -480,7 +499,6 @@ export default function EstudiantesNeePage() {
           </select>
         </div>
 
-        {/* FILTRO POR DOCENTE EMISOR (ÚTIL PARA AUTORIDADES) */}
         <div>
           <label className="block text-slate-700 font-bold uppercase mb-1.5">Docente Emisor</label>
           <select
@@ -637,7 +655,7 @@ export default function EstudiantesNeePage() {
                     className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     <option value="">Selecciona un estudiante ({estudiantesModalFiltrados.length} disponibles)...</option>
-                    {estudiantesActivos.map((est) => (
+                    {estudiantesModalFiltrados.map((est) => (
                       <option key={est.id} value={est.id}>
                         {est.apellidos} {est.nombres} ({est.grado_curso} "{est.paralelo}" - {est.jornada || 'MATUTINA'})
                       </option>

@@ -25,7 +25,6 @@ function ContenidoVerProyecto() {
     return String(valor).trim()
   }
 
-  // Generador de respaldo en cliente por si un proyecto antiguo no tenía rúbricas separadas por materia
   const construirRubricasPorMateriaFallback = (matriz: any[], productoFinal: string) => {
     return matriz.map((m: any) => {
       const asig = m.asignatura || 'Asignatura'
@@ -145,8 +144,8 @@ function ContenidoVerProyecto() {
             matriz_curricular: matrizNormalizada,
             fases_proyecto: [
               { fase: "1. Planificación", pregunta_orientadora: "¿Qué vamos a investigar y para qué?", resultado: "Propósito, desafío y preguntas" },
-              { fase: "2. Organización o investigación (asignación de roles)", pregunta_orientadora: "¿Cómo vamos a hacerlo?", resultado: "Plan de trabajo" },
-              { fase: "3. Ejecución e integración de saberes para la creación del producto", pregunta_orientadora: "¿Cómo resolvemos el desafío?", resultado: "Producto + evidencias" },
+              { fase: "2. Organización e investigación", pregunta_orientadora: "¿Cómo vamos a hacerlo?", resultado: "Plan de trabajo" },
+              { fase: "3. Ejecución e integración de saberes", pregunta_orientadora: "¿Cómo resolvemos el desafío?", resultado: "Producto + evidencias" },
               { fase: "4. Socialización, presentación y difusión", pregunta_orientadora: "¿Qué descubrimos y cómo lo comunicamos?", resultado: "Presentación del producto" },
               { fase: "5. Evaluación, reflexión y metacognición", pregunta_orientadora: "¿Qué aprendimos y qué podemos mejorar?", resultado: "Metacognición y compromisos" }
             ],
@@ -164,7 +163,6 @@ function ContenidoVerProyecto() {
         } else {
           estructura.matriz_curricular = matrizNormalizada
 
-          // Si el registro no tiene rubricas_disciplinares_por_materia pero sí matriz, las construimos por asignatura
           if (!Array.isArray(estructura.rubricas_disciplinares_por_materia) || estructura.rubricas_disciplinares_por_materia.length === 0) {
             estructura.rubricas_disciplinares_por_materia = construirRubricasPorMateriaFallback(
               matrizNormalizada,
@@ -205,7 +203,7 @@ function ContenidoVerProyecto() {
 
       if (error) throw error
 
-      setMensaje({ tipo: 'exito', texto: '¡Todos los cambios han sido guardados correctamente en la base de datos!' })
+      setMensaje({ tipo: 'exito', texto: '¡Cambios guardados con éxito en la base de datos!' })
       setModoEdicion(false)
     } catch (e: any) {
       setMensaje({ tipo: 'error', texto: 'Error al guardar los cambios: ' + e.message })
@@ -358,7 +356,6 @@ function ContenidoVerProyecto() {
         yActual = (doc as any).lastAutoTable.finalY + 4
       })
 
-      // 1. RÚBRICAS DISCIPLINARES POR CADA ASIGNATURA EN PDF
       doc.setFontSize(8.5)
       doc.text('1. Instrumentos de Evaluación Disciplinar por Asignatura (Rúbricas Analíticas)', 12, yActual)
       yActual += 2
@@ -376,7 +373,7 @@ function ContenidoVerProyecto() {
           startY: yActual + 2,
           theme: 'grid',
           head: [
-            [{ content: `1.${rIdx + 1}. RÚBRICA ANALÍTICA DISCIPLINAR – ${String(rubAsig.asignatura || '').toUpperCase()} (Puntaje máx: 20 pts)`, colSpan: 5, styles: { fillColor: colorAzulEncabezado, textColor: colorTexto, fontStyle: 'bold', fontSize: 7, halign: 'left' as const } }],
+            [{ content: `1.${rIdx + 1}. RÚBRICA ANALÍTICA DISCIPLINAR – ${String(rubAsig.asignatura || '').toUpperCase()} (Puntaje máx: 16 pts)`, colSpan: 5, styles: { fillColor: colorAzulEncabezado, textColor: colorTexto, fontStyle: 'bold', fontSize: 7, halign: 'left' as const } }],
             ['Criterio Disciplinar (' + rubAsig.asignatura + ')', '4 – Logro destacado', '3 – Logro esperado', '2 – En proceso', '1 – Requiere apoyo']
           ],
           body: filasCriterios,
@@ -388,7 +385,6 @@ function ContenidoVerProyecto() {
         yActual = (doc as any).lastAutoTable.finalY + 3
       })
 
-      // 2. RÚBRICA INTERDISCIPLINAR ÚNICA EN PDF
       doc.setFontSize(8.5)
       doc.text('2. Instrumento de Evaluación Interdisciplinar (Producto Final Común)', 12, yActual + 2)
 
@@ -464,7 +460,6 @@ function ContenidoVerProyecto() {
             .info-box { border: 1pt solid #000; padding: 6pt; margin-bottom: 8pt; }
             .main-title { font-size: 11pt; font-weight: bold; text-align: center; text-transform: uppercase; margin-bottom: 8pt; }
             .section-subtitle { font-size: 9.5pt; font-weight: bold; margin: 8pt 0 4pt 0; }
-            .nota-calculo { border: 1pt solid #000; background-color: #f9f9f9; padding: 5pt; font-size: 8pt; margin-bottom: 8pt; }
           </style>
         </head>
         <body>
@@ -518,7 +513,7 @@ function ContenidoVerProyecto() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 p-3 md:p-6 print:p-0 print:bg-white font-sans space-y-4 w-full">
+    <div className="min-h-screen bg-slate-100 p-3 md:p-6 print:p-0 print:bg-white font-sans space-y-4 w-full relative">
       
       {/* BARRA SUPERIOR DE ACCIONES */}
       <div className="w-full bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 print:hidden">
@@ -532,7 +527,9 @@ function ContenidoVerProyecto() {
           <h1 className="text-base font-bold text-slate-900">
             {plan.titulo || 'Proyecto Interdisciplinar Oficial'}
           </h1>
-          <p className="text-[11px] text-slate-500">Evaluación Sumativa Trimestral (Actividades y Rúbricas Analíticas por Asignatura)</p>
+          <p className="text-[11px] text-slate-500">
+            {modoEdicion ? '✨ Modo Edición Activo: Modifica los campos de texto directamente' : 'Evaluación Sumativa Trimestral'}
+          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -543,7 +540,7 @@ function ContenidoVerProyecto() {
               modoEdicion ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
             }`}
           >
-            {modoEdicion ? '✕ Terminar Edición' : 'Editar Celdas'}
+            {modoEdicion ? '✕ Terminar Edición' : 'Editar Planificación'}
           </button>
 
           {modoEdicion && (
@@ -553,7 +550,7 @@ function ContenidoVerProyecto() {
               disabled={guardando}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs disabled:opacity-50"
             >
-              {guardando ? 'Guardando...' : 'Guardar'}
+              {guardando ? 'Guardando...' : 'Guardar Cambios'}
             </button>
           )}
 
@@ -631,7 +628,7 @@ function ContenidoVerProyecto() {
                 type="text"
                 value={plan.titulo || ''}
                 onChange={(e) => setPlan({ ...plan, titulo: e.target.value })}
-                className="w-full p-1.5 border border-slate-300 font-bold mt-1 text-sm"
+                className="w-full p-1.5 border border-slate-300 font-bold mt-1 text-sm bg-white"
               />
             ) : (
               <span>“{plan.titulo}”</span>
@@ -645,7 +642,7 @@ function ContenidoVerProyecto() {
                 rows={3}
                 value={plan.objetivo_proyecto || ''}
                 onChange={(e) => setPlan({ ...plan, objetivo_proyecto: e.target.value })}
-                className="w-full p-1.5 border border-slate-300 mt-1"
+                className="w-full p-1.5 border border-slate-300 mt-1 bg-white"
               />
             ) : (
               <span>{plan.objetivo_proyecto}</span>
@@ -659,7 +656,7 @@ function ContenidoVerProyecto() {
                 rows={4}
                 value={plan.descripcion_proyecto || ''}
                 onChange={(e) => setPlan({ ...plan, descripcion_proyecto: e.target.value })}
-                className="w-full p-1.5 border border-slate-300 mt-1"
+                className="w-full p-1.5 border border-slate-300 mt-1 bg-white"
               />
             ) : (
               <span>{plan.descripcion_proyecto}</span>
@@ -673,7 +670,7 @@ function ContenidoVerProyecto() {
                 rows={2}
                 value={plan.desafio || ''}
                 onChange={(e) => setPlan({ ...plan, desafio: e.target.value })}
-                className="w-full p-1.5 border border-slate-300 italic mt-1"
+                className="w-full p-1.5 border border-slate-300 italic mt-1 bg-white"
               />
             ) : (
               <span className="italic">{plan.desafio}</span>
@@ -687,7 +684,7 @@ function ContenidoVerProyecto() {
                 rows={2}
                 value={plan.producto || ''}
                 onChange={(e) => setPlan({ ...plan, producto: e.target.value })}
-                className="w-full p-1.5 border border-slate-300 font-bold mt-1"
+                className="w-full p-1.5 border border-slate-300 font-bold mt-1 bg-white"
               />
             ) : (
               <span>{plan.producto}</span>
@@ -695,7 +692,7 @@ function ContenidoVerProyecto() {
           </div>
         </div>
 
-        {/* 2. MATRIZ CURRICULAR (6 COLUMNAS CON DESGLOSE FIEL 1 A 1) */}
+        {/* 2. MATRIZ CURRICULAR */}
         <div className="font-bold my-2" style={{ fontSize: '9.5pt' }}>
           Planificación del proyecto interdisciplinar
         </div>
@@ -728,7 +725,7 @@ function ContenidoVerProyecto() {
                           nueva[idx] = { ...nueva[idx], competencias_especificas: e.target.value }
                           setPlan({ ...plan, matriz_curricular: nueva })
                         }}
-                        className="w-full p-1 border text-[8pt]"
+                        className="w-full p-1 border text-[8pt] bg-white"
                       />
                     ) : (
                       <p className="whitespace-pre-line leading-relaxed">{item.competencias_especificas}</p>
@@ -744,7 +741,7 @@ function ContenidoVerProyecto() {
                           nueva[idx] = { ...nueva[idx], indicadores_evaluacion: e.target.value }
                           setPlan({ ...plan, matriz_curricular: nueva })
                         }}
-                        className="w-full p-1 border text-[8pt]"
+                        className="w-full p-1 border text-[8pt] bg-white"
                       />
                     ) : (
                       <p className="whitespace-pre-line leading-relaxed">{item.indicadores_evaluacion}</p>
@@ -760,7 +757,7 @@ function ContenidoVerProyecto() {
                           nueva[idx] = { ...nueva[idx], saberes_declarativos: e.target.value }
                           setPlan({ ...plan, matriz_curricular: nueva })
                         }}
-                        className="w-full p-1 border text-[8pt]"
+                        className="w-full p-1 border text-[8pt] bg-white"
                       />
                     ) : (
                       <p className="whitespace-pre-line leading-relaxed">{item.saberes_declarativos}</p>
@@ -776,7 +773,7 @@ function ContenidoVerProyecto() {
                           nueva[idx] = { ...nueva[idx], saberes_procedimentales: e.target.value }
                           setPlan({ ...plan, matriz_curricular: nueva })
                         }}
-                        className="w-full p-1 border text-[8pt]"
+                        className="w-full p-1 border text-[8pt] bg-white"
                       />
                     ) : (
                       <p className="whitespace-pre-line leading-relaxed">{item.saberes_procedimentales}</p>
@@ -792,7 +789,7 @@ function ContenidoVerProyecto() {
                           nueva[idx] = { ...nueva[idx], saberes_actitudinales: e.target.value }
                           setPlan({ ...plan, matriz_curricular: nueva })
                         }}
-                        className="w-full p-1 border text-[8pt]"
+                        className="w-full p-1 border text-[8pt] bg-white"
                       />
                     ) : (
                       <p className="whitespace-pre-line leading-relaxed">{item.saberes_actitudinales}</p>
@@ -871,7 +868,7 @@ function ContenidoVerProyecto() {
                             copia[asigIdx].fases[fIdx].actividades = e.target.value
                             setPlan({ ...plan, actividades_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt]"
+                          className="w-full p-1 border text-[8pt] bg-white"
                         />
                       ) : (
                         <p className="whitespace-pre-line text-[8.5pt] leading-relaxed">{fase.actividades}</p>
@@ -887,7 +884,7 @@ function ContenidoVerProyecto() {
                             copia[asigIdx].fases[fIdx].recursos = e.target.value
                             setPlan({ ...plan, actividades_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt]"
+                          className="w-full p-1 border text-[8pt] bg-white"
                         />
                       ) : (
                         <p className="whitespace-pre-line text-[8.5pt]">{fase.recursos}</p>
@@ -900,9 +897,7 @@ function ContenidoVerProyecto() {
           </div>
         ))}
 
-        {/* =========================================================================
-            5. RÚBRICAS ANALÍTICAS DISCIPLINARES (UNA TABLA POR CADA ASIGNATURA)
-            ========================================================================= */}
+        {/* 5. RÚBRICAS ANALÍTICAS DISCIPLINARES */}
         <div className="font-bold mt-5 mb-2" style={{ fontSize: '10pt', textTransform: 'uppercase' }}>
           1. Instrumentos de Evaluación Disciplinar por Asignatura (Rúbricas Analíticas)
         </div>
@@ -920,7 +915,7 @@ function ContenidoVerProyecto() {
                     className="border border-black p-2 font-bold text-left uppercase"
                     style={{ backgroundColor: '#d9e2f3', fontSize: '8.5pt' }}
                   >
-                    1.{rIdx + 1}. RÚBRICA ANALÍTICA DISCIPLINAR: {String(rubAsig.asignatura || '').toUpperCase()} (Puntaje máximo: 20 puntos)
+                    1.{rIdx + 1}. RÚBRICA ANALÍTICA DISCIPLINAR: {String(rubAsig.asignatura || '').toUpperCase()} (Puntaje máximo: 16 puntos)
                   </th>
                 </tr>
                 <tr style={{ backgroundColor: '#ededed' }}>
@@ -944,7 +939,7 @@ function ContenidoVerProyecto() {
                             copia[rIdx].criterios[cIdx].criterio = e.target.value
                             setPlan({ ...plan, rubricas_disciplinares_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt] font-bold"
+                          className="w-full p-1 border text-[8pt] font-bold bg-white"
                         />
                       ) : (
                         crit.criterio
@@ -960,7 +955,7 @@ function ContenidoVerProyecto() {
                             copia[rIdx].criterios[cIdx].destacado = e.target.value
                             setPlan({ ...plan, rubricas_disciplinares_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt]"
+                          className="w-full p-1 border text-[8pt] bg-white"
                         />
                       ) : (
                         crit.destacado
@@ -976,7 +971,7 @@ function ContenidoVerProyecto() {
                             copia[rIdx].criterios[cIdx].esperado = e.target.value
                             setPlan({ ...plan, rubricas_disciplinares_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt]"
+                          className="w-full p-1 border text-[8pt] bg-white"
                         />
                       ) : (
                         crit.esperado
@@ -992,7 +987,7 @@ function ContenidoVerProyecto() {
                             copia[rIdx].criterios[cIdx].proceso = e.target.value
                             setPlan({ ...plan, rubricas_disciplinares_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt]"
+                          className="w-full p-1 border text-[8pt] bg-white"
                         />
                       ) : (
                         crit.proceso
@@ -1008,7 +1003,7 @@ function ContenidoVerProyecto() {
                             copia[rIdx].criterios[cIdx].apoyo = e.target.value
                             setPlan({ ...plan, rubricas_disciplinares_por_materia: copia })
                           }}
-                          className="w-full p-1 border text-[8pt]"
+                          className="w-full p-1 border text-[8pt] bg-white"
                         />
                       ) : (
                         crit.apoyo
@@ -1022,12 +1017,10 @@ function ContenidoVerProyecto() {
         ))}
 
         <div className="border border-black bg-slate-50 p-2 text-[8pt] mb-4">
-          <strong>Puntaje máximo disciplinar en cada asignatura:</strong> 20 puntos (5 criterios × 4 pts). Conversión sobre 10: <strong>Calificación disciplinar = (puntaje obtenido ÷ 20) × 10</strong>.
+          <strong>Puntaje máximo disciplinar en cada asignatura:</strong> 16 puntos (4 criterios × 4 pts). Conversión sobre 10: <strong>Calificación disciplinar = (puntaje obtenido ÷ 16) × 10</strong>.
         </div>
 
-        {/* =========================================================================
-            6. RÚBRICA INTERDISCIPLINAR ÚNICA (PRODUCTO FINAL COMÚN)
-            ========================================================================= */}
+        {/* 6. RÚBRICA INTERDISCIPLINAR ÚNICA */}
         <div className="font-bold mt-4 mb-2" style={{ fontSize: '10pt', textTransform: 'uppercase' }}>
           2. Instrumento de evaluación interdisciplinar (Producto Final Común)
         </div>

@@ -31,6 +31,15 @@ export default function DocenteDisciplinaPage() {
   const [modalFiltroJornada, setModalFiltroJornada] = useState('TODAS')
   const [modalFiltroGrado, setModalFiltroGrado] = useState('TODOS')
 
+  // Catálogo completo y ordenado incluyendo Inicial y Preparatoria
+  const gradosOrdenados = [
+    'Inicial 1', 'Inicial 2', '1ero Grado EGB',
+    '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB',
+    '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB',
+    '8vo EGB', '9no EGB', '10mo EGB',
+    '1ro BGU', '2do BGU', '3ro BGU'
+  ]
+
   useEffect(() => {
     cargarDatosIniciales()
   }, [])
@@ -107,12 +116,10 @@ export default function DocenteDisciplinaPage() {
       .eq('institucion_id', instId)
       .eq('estado', 'activo')
 
-    // Filtro por año lectivo
     if (anio) {
       query = query.eq('anio_lectivo', anio)
     }
 
-    // Si tiene grados específicos asignados, filtra por ellos; si no, trae los de la institución
     if (grados && grados.length > 0) {
       query = query.in('grado_curso', grados)
     }
@@ -163,7 +170,17 @@ export default function DocenteDisciplinaPage() {
     }
   }
 
-  const gradosModalDisponibles = Array.from(new Set(estudiantesActivos.map(e => e.grado_curso).filter(Boolean))).sort()
+  // Ordenamiento pedagógico exacto de los grados disponibles
+  const gradosModalDisponibles = Array.from(
+    new Set(estudiantesActivos.map(e => e.grado_curso).filter(Boolean))
+  ).sort((a, b) => {
+    const indexA = gradosOrdenados.indexOf(a)
+    const indexB = gradosOrdenados.indexOf(b)
+    if (indexA !== -1 && indexB !== -1) return indexA - indexB
+    if (indexA !== -1) return -1
+    if (indexB !== -1) return 1
+    return a.localeCompare(b)
+  })
 
   const estudiantesModalFiltrados = estudiantesActivos.filter(est => {
     const matchJornada = modalFiltroJornada === 'TODAS' || (est.jornada || 'MATUTINA').toUpperCase() === modalFiltroJornada.toUpperCase()

@@ -30,8 +30,8 @@ export default function RegistroCalificacionesRectorPage() {
   const [asignacionesDocente, setAsignacionesDocente] = useState<any[]>([])
   const [materiasOficiales, setMateriasOficiales] = useState<any[]>([])
 
-  // Filtros dinámicos
-  const [subnivel, setSubnivel] = useState<'Básica Elemental' | 'Básica Media' | 'Básica Superior' | 'Bachillerato'>('Básica Media')
+  // Filtros dinámicos con catálogo de subniveles ampliado
+  const [subnivel, setSubnivel] = useState<'Inicial' | 'Preparatoria' | 'Básica Elemental' | 'Básica Media' | 'Básica Superior' | 'Bachillerato'>('Básica Media')
   const [jornadaActual, setJornadaActual] = useState('MATUTINA')
   const [grado, setGrado] = useState('')
   const [paralelo, setParalelo] = useState('')
@@ -141,7 +141,11 @@ export default function RegistroCalificacionesRectorPage() {
     .map(m => m.nombre)
 
   const detectarSubnivel = (gradoStr: string) => {
-    if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
+    if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) {
+      setSubnivel('Inicial')
+    } else if (['1ero Grado EGB'].includes(gradoStr)) {
+      setSubnivel('Preparatoria')
+    } else if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
       setSubnivel('Básica Elemental')
     } else if (['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(gradoStr)) {
       setSubnivel('Básica Media')
@@ -174,7 +178,7 @@ export default function RegistroCalificacionesRectorPage() {
     }
   }
 
-  // Carga sincronizada idéntica al calificador: estudiantes, insumos, detalles individuales y notas sumativas
+  // Carga sincronizada: estudiantes, insumos, detalles individuales y notas sumativas
   useEffect(() => {
     async function cargarEstructuraYNotasRector() {
       if (!institucionId || !docenteSeleccionadoId || !grado || !paralelo || !asignatura || !anioLectivoVigente) return
@@ -298,13 +302,12 @@ export default function RegistroCalificacionesRectorPage() {
   }).filter((g) => g.count > 0)
 
   // =========================================================================
-  // CÁLCULO DE PROMEDIO: TAREAS EN BLANCO COMPUTAN CON 0.00
+  // CÁLCULO DE PROMEDIO
   // =========================================================================
   const calcularNotaFinal = (estId: string) => {
     const notasIns = notasMap[estId] || {}
     const sum = sumativasMap[estId] || { refuerzo_pedagogico: 0, proyecto_interdisciplinar: 0, evaluacion_estructurada: 0 }
 
-    // Verificar si el estudiante tiene alguna calificación ingresada
     const tieneAlgunaNotaInsumos = columnasInsumos.some(col => (notasIns[col.id] || 0) > 0)
     const tieneAlgunaNotaSumativa = (sum.refuerzo_pedagogico > 0) || (sum.proyecto_interdisciplinar > 0) || (sum.evaluacion_estructurada > 0)
 
@@ -312,10 +315,8 @@ export default function RegistroCalificacionesRectorPage() {
       return 0
     }
 
-    // Casilleros en blanco computan con 0.00
     let valoresInsumos: number[] = columnasInsumos.map(col => Number(notasIns[col.id] || 0))
 
-    // Refuerzo Pedagógico reemplaza la nota formativa más baja
     if (sum.refuerzo_pedagogico > 0 && valoresInsumos.length > 0) {
       const minNota = Math.min(...valoresInsumos)
       if (sum.refuerzo_pedagogico > minNota) {
@@ -324,7 +325,8 @@ export default function RegistroCalificacionesRectorPage() {
       }
     }
 
-    if (subnivel === 'Básica Elemental') {
+    // Inicial, Preparatoria y Básica Elemental operan con promedio formativo continuo
+    if (subnivel === 'Inicial' || subnivel === 'Preparatoria' || subnivel === 'Básica Elemental') {
       const todas = [...valoresInsumos]
       todas.push(Number(sum.proyecto_interdisciplinar || 0))
       todas.push(Number(sum.evaluacion_estructurada || 0))
@@ -334,6 +336,7 @@ export default function RegistroCalificacionesRectorPage() {
       return parseFloat((suma / todas.length).toFixed(2))
     }
 
+    // Básica Media, Superior y Bachillerato aplican ponderación 70% / 30%
     const promFormativo = valoresInsumos.length > 0
       ? valoresInsumos.reduce((a, b) => a + b, 0) / valoresInsumos.length
       : 0
@@ -382,6 +385,8 @@ export default function RegistroCalificacionesRectorPage() {
       </div>
     )
   }
+
+  const esNivelContinuo = subnivel === 'Inicial' || subnivel === 'Preparatoria' || subnivel === 'Básica Elemental'
 
   return (
     <div className="space-y-6 pb-12 selection:bg-[#4b4c99] selection:text-white font-sans">
@@ -557,7 +562,7 @@ export default function RegistroCalificacionesRectorPage() {
                 </th>
 
                 <th className="p-2 text-center bg-[#4b4c99] text-white border border-slate-200 font-bold" colSpan={2}>
-                  APORTES SUMATIVOS {subnivel !== 'Básica Elemental' && '(30% - ' + trimestre + ')'}
+                  APORTES SUMATIVOS {!esNivelContinuo && '(30% - ' + trimestre + ')'}
                 </th>
 
                 <th className="p-3 text-center w-24 bg-slate-100 border border-slate-200 font-bold" rowSpan={2}>Prom. Final</th>

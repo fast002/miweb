@@ -143,7 +143,11 @@ export default function GestionEstudiantesRectorPage() {
   }
 
   const detectarSubnivel = (gradoStr: string) => {
-    if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
+    if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) {
+      setSubnivel('Inicial')
+    } else if(['1ero Grado EGB'].includes(gradoStr)) {
+      setSubnivel('Preparatoria')
+    } else if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
       setSubnivel('Básica Elemental')
     } else if (['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(gradoStr)) {
       setSubnivel('Básica Media')
@@ -319,14 +323,18 @@ export default function GestionEstudiantesRectorPage() {
   }
 
   const detectarSubnivelEdit = (gradoStr: string) => {
-    if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
-      return 'Básica Elemental'
+    if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) {
+      setSubnivel('Inicial')
+    } else if(['1ero Grado EGB'].includes(gradoStr)) {
+      setSubnivel('Preparatoria')
+    } else if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
+      setSubnivel('Básica Elemental')
     } else if (['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(gradoStr)) {
-      return 'Básica Media'
+      setSubnivel('Básica Media')
     } else if (['8vo EGB', '9no EGB', '10mo EGB'].includes(gradoStr)) {
-      return 'Básica Superior'
+      setSubnivel('Básica Superior')
     } else {
-      return 'Bachillerato'
+      setSubnivel('Bachillerato')
     }
   }
 
@@ -360,6 +368,8 @@ export default function GestionEstudiantesRectorPage() {
 
   const jornadasUnicas = ['MATUTINA', 'VESPERTINA', 'NOCTURNA']
   const gradosDisponiblesCatalogo = [
+    'Inicial 1', 'Inicial 2',
+    '1ro Grado EGB',
     '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB', 
     '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB', 
     '8vo EGB', '9no EGB', '10mo EGB', 

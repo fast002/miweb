@@ -10,6 +10,12 @@ export default function PasesSalidaPage() {
   const [pases, setPases] = useState<any[]>([])
   const [estudiantes, setEstudiantes] = useState<any[]>([])
   
+  // Institución y contexto
+  const [institucionId, setInstitucionId] = useState('')
+  const [nombreInstitucion, setNombreInstitucion] = useState('')
+  const [logoUrl, setLogoUrl] = useState('')
+  const [anioLectivoVigente, setAnioLectivoVigente] = useState('2026-2027')
+
   // Filtros de búsqueda para estudiantes (Formulario)
   const [filtroGrado, setFiltroGrado] = useState('')
   const [filtroParalelo, setFiltroParalelo] = useState('')
@@ -19,10 +25,6 @@ export default function PasesSalidaPage() {
   const [filtroHistorialGrado, setFiltroHistorialGrado] = useState('')
   const [filtroHistorialParalelo, setFiltroHistorialParalelo] = useState('')
   const [filtroHistorialBusqueda, setFiltroHistorialBusqueda] = useState('')
-
-  const [nombreInstitucion, setNombreInstitucion] = useState('')
-  const [logoUrl, setLogoUrl] = useState('')
-  const [anioLectivoVigente, setAnioLectivoVigente] = useState('2026-2027')
   
   // Formulario nuevo pase
   const [estudianteId, setEstudianteId] = useState('')
@@ -32,31 +34,65 @@ export default function PasesSalidaPage() {
   const [fecha, setFecha] = useState(new Date().toISOString().split('T')[0])
   const [mensaje, setMensaje] = useState<string | null>(null)
 
+  // Catálogo completo y ordenado pedagógicamente
+  const gradosOrdenados = [
+    'Inicial 1', 'Inicial 2', '1ero Grado EGB',
+    '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB',
+    '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB',
+    '8vo EGB', '9no EGB', '10mo EGB',
+    '1ro BGU', '2do BGU', '3ro BGU'
+  ]
+
+  const paralelosDisponiblesCatalogo = ['A', 'B', 'C', 'D', 'E', 'U']
+
   useEffect(() => {
     async function init() {
       try {
+        setCargando(true)
         const { data: { user } } = await supabase.auth.getUser()
         if (!user) { router.push('/'); return; }
 
-        const { data: insts } = await supabase.from('instituciones').select('*').limit(1)
-        if (insts && insts[0]) {
-          setNombreInstitucion(insts[0].nombre_institucion || 'Unidad Educativa')
-          setAnioLectivoVigente(insts[0].anio_lectivo_activo || '2026-2027')
-          setLogoUrl(insts[0].logo_url || '')
+        // 1. Obtener la institución vinculada al usuario logueado
+        const { data: doc, error: docError } = await supabase
+          .from('docentes')
+          .select('institucion_id, instituciones(*)')
+          .eq('id', user.id)
+          .maybeSingle()
+
+        if (docError || !doc?.institucion_id) {
+          router.push('/')
+          return
         }
 
-        const { data: ests } = await supabase
+        const instId = doc.institucion_id
+        setInstitucionId(instId)
+
+        const inst = doc.instituciones as any
+        const anioActivo = inst?.anio_lectivo_activo || inst?.periodos_disponibles?.[0] || '2026-2027'
+        setNombreInstitucion(inst?.nombre_institucion || 'Unidad Educativa')
+        setAnioLectivoVigente(anioActivo)
+        setLogoUrl(inst?.logo_url || '')
+
+        // 2. Filtrar estudiantes EXCLUSIVAMENTE de la institución y del año lectivo vigente
+        const { data: ests, error: estsError } = await supabase
           .from('estudiantes')
           .select('id, nombres, apellidos, grado_curso, paralelo, jornada')
+          .eq('institucion_id', instId)
+          .eq('anio_lectivo', anioActivo)
           .eq('estado', 'activo')
-          .order('apellidos')
+          .order('apellidos', { ascending: true })
 
-        setEstudiantes(ests || [])
-        if (ests && ests.length > 0) {
-          setEstudianteId(ests[0].id)
+        if (!estsError && ests) {
+          setEstudiantes(ests)
+          if (ests.length > 0) {
+            setEstudianteId(ests[0].id)
+          }
         }
+
+        // 3. Cargar pases de la institución y año
+        await cargarPases(instId, anioActivo)
       } catch (err) {
-        console.error('Error al inicializar:', err)
+        console.error('Error al inicializar pases de salida:', err)
       } finally {
         setCargando(false)
       }
@@ -64,12 +100,28 @@ export default function PasesSalidaPage() {
     init()
   }, [router])
 
+  const cargarPases = useCallback(async (instId?: string, anio?: string) => {
+    const idInstitucionFinal = instId || institucionId
+    const anioFinal = anio || anioLectivoVigente
+    if (!idInstitucionFinal) return
+
+    const { data, error } = await supabase
+      .from('pases_salida')
+      .select('*, estudiantes!inner(nombres, apellidos, grado_curso, paralelo, jornada, institucion_id)')
+      .eq('estudiantes.institucion_id', idInstitucionFinal)
+      .eq('anio_lectivo', anioFinal)
+      .order('fecha', { ascending: false })
+
+    if (!error) setPases(data || [])
+  }, [institucionId, anioLectivoVigente])
+
   // Lógica de filtrado dinámico para la lista de estudiantes (Formulario)
   const estudiantesFiltrados = useMemo(() => {
     return estudiantes.filter(e => {
-      return (filtroGrado === '' || e.grado_curso === filtroGrado) &&
-             (filtroParalelo === '' || e.paralelo === filtroParalelo) &&
-             (filtroJornada === '' || e.jornada === filtroJornada)
+      const matchGrado = filtroGrado === '' || e.grado_curso === filtroGrado
+      const matchParalelo = filtroParalelo === '' || e.paralelo === filtroParalelo
+      const matchJornada = filtroJornada === '' || (e.jornada || '').toUpperCase() === filtroJornada.toUpperCase()
+      return matchGrado && matchParalelo && matchJornada
     })
   }, [estudiantes, filtroGrado, filtroParalelo, filtroJornada])
 
@@ -104,18 +156,6 @@ export default function PasesSalidaPage() {
     })
   }, [pases, filtroHistorialBusqueda, filtroHistorialGrado, filtroHistorialParalelo])
 
-  const cargarPases = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('pases_salida')
-      .select('*, estudiantes(nombres, apellidos, grado_curso, paralelo, jornada)')
-      .eq('anio_lectivo', anioLectivoVigente)
-      .order('fecha', { ascending: false })
-
-    if (!error) setPases(data || [])
-  }, [anioLectivoVigente])
-
-  useEffect(() => { cargarPases() }, [cargarPases])
-
   const crearPase = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!estudianteId) {
@@ -129,10 +169,11 @@ export default function PasesSalidaPage() {
 
     const { data: { user } } = await supabase.auth.getUser()
     const { error } = await supabase.from('pases_salida').insert({
+      institucion_id: institucionId,
       estudiante_id: estudianteId, 
       docente_id: user?.id, 
-      motivo, 
-      persona_retira: personaRetira,
+      motivo: motivo.trim(), 
+      persona_retira: personaRetira.trim().toUpperCase(),
       hora_salida: horaSalida, 
       fecha, 
       anio_lectivo: anioLectivoVigente, 
@@ -147,9 +188,22 @@ export default function PasesSalidaPage() {
       setPersonaRetira('')
       setHoraSalida('')
       setTimeout(() => setMensaje(null), 3000)
-      cargarPases()
+      await cargarPases()
     }
   }
+
+  // Lista ordenada de grados disponibles según los alumnos registrados en esta institución
+  const listaGradosDisponibles = useMemo(() => {
+    const setGrados = Array.from(new Set(estudiantes.map(e => e.grado_curso).filter(Boolean)))
+    return setGrados.sort((a, b) => {
+      const idxA = gradosOrdenados.indexOf(a)
+      const idxB = gradosOrdenados.indexOf(b)
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB
+      if (idxA !== -1) return -1
+      if (idxB !== -1) return 1
+      return a.localeCompare(b)
+    })
+  }, [estudiantes])
 
   // Función para imprimir el pase individual con el logo institucional
   const imprimirPase = (pase: any) => {
@@ -373,24 +427,41 @@ export default function PasesSalidaPage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs">
           <div>
             <label className="block text-slate-700 font-bold uppercase mb-1.5">Filtrar por Grado / Curso</label>
-            <select value={filtroGrado} onChange={(e) => setFiltroGrado(e.target.value)} className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer">
+            <select 
+              value={filtroGrado} 
+              onChange={(e) => setFiltroGrado(e.target.value)} 
+              className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer"
+            >
               <option value="" className="text-slate-900 font-bold bg-white">Todos los Grados</option>
-              {Array.from(new Set(estudiantes.map(e => e.grado_curso))).map(g => <option key={g} value={g} className="text-slate-900 font-bold bg-white">{g}</option>)}
+              {listaGradosDisponibles.map(g => (
+                <option key={g} value={g} className="text-slate-900 font-bold bg-white">{g}</option>
+              ))}
             </select>
           </div>
           <div>
             <label className="block text-slate-700 font-bold uppercase mb-1.5">Filtrar por Paralelo</label>
-            <select value={filtroParalelo} onChange={(e) => setFiltroParalelo(e.target.value)} className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer">
+            <select 
+              value={filtroParalelo} 
+              onChange={(e) => setFiltroParalelo(e.target.value)} 
+              className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer"
+            >
               <option value="" className="text-slate-900 font-bold bg-white">Todos los Paralelos</option>
-              {['A', 'B', 'C', 'D'].map(p => <option key={p} value={p} className="text-slate-900 font-bold bg-white">Paralelo {p}</option>)}
+              {paralelosDisponiblesCatalogo.map(p => (
+                <option key={p} value={p} className="text-slate-900 font-bold bg-white">Paralelo {p}</option>
+              ))}
             </select>
           </div>
           <div>
             <label className="block text-slate-700 font-bold uppercase mb-1.5">Filtrar por Jornada</label>
-            <select value={filtroJornada} onChange={(e) => setFiltroJornada(e.target.value)} className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer">
+            <select 
+              value={filtroJornada} 
+              onChange={(e) => setFiltroJornada(e.target.value)} 
+              className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer"
+            >
               <option value="" className="text-slate-900 font-bold bg-white">Todas las Jornadas</option>
-              <option value="Matutina" className="text-slate-900 font-bold bg-white">Matutina</option>
-              <option value="Vespertina" className="text-slate-900 font-bold bg-white">Vespertina</option>
+              <option value="MATUTINA" className="text-slate-900 font-bold bg-white">Matutina</option>
+              <option value="VESPERTINA" className="text-slate-900 font-bold bg-white">Vespertina</option>
+              <option value="NOCTURNA" className="text-slate-900 font-bold bg-white">Nocturna</option>
             </select>
           </div>
         </div>
@@ -460,8 +531,9 @@ export default function PasesSalidaPage() {
           <div className="flex items-end">
             <button
               type="submit"
+              disabled={estudiantesFiltrados.length === 0}
               style={{ backgroundColor: '#4b4c99' }}
-              className="w-full py-3 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer"
+              className="w-full py-3 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50"
             >
               Generar y Autorizar Pase
             </button>
@@ -492,7 +564,9 @@ export default function PasesSalidaPage() {
               className="p-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
             >
               <option value="" className="text-slate-900 font-bold bg-white">Todos los Grados</option>
-              {Array.from(new Set(estudiantes.map(e => e.grado_curso))).map(g => <option key={g} value={g} className="text-slate-900 font-bold bg-white">{g}</option>)}
+              {listaGradosDisponibles.map(g => (
+                <option key={g} value={g} className="text-slate-900 font-bold bg-white">{g}</option>
+              ))}
             </select>
             <select 
               value={filtroHistorialParalelo} 
@@ -500,7 +574,9 @@ export default function PasesSalidaPage() {
               className="p-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
             >
               <option value="" className="text-slate-900 font-bold bg-white">Todos los Paralelos</option>
-              {['A', 'B', 'C', 'D'].map(p => <option key={p} value={p} className="text-slate-900 font-bold bg-white">Paralelo {p}</option>)}
+              {paralelosDisponiblesCatalogo.map(p => (
+                <option key={p} value={p} className="text-slate-900 font-bold bg-white">Paralelo {p}</option>
+              ))}
             </select>
           </div>
 

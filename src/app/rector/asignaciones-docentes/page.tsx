@@ -18,7 +18,7 @@ export default function AsignarCargaDocentePage() {
 
   // Formulario de asignación
   const [docenteSeleccionado, setDocenteSeleccionado] = useState('')
-  const [grado, setGrado] = useState('8vo EGB')
+  const [grado, setGrado] = useState('Inicial 1')
   const [paralelo, setParalelo] = useState('A')
   const [jornada, setJornada] = useState('MATUTINA')
   const [asignatura, setAsignatura] = useState('')
@@ -265,6 +265,11 @@ export default function AsignarCargaDocentePage() {
                   onChange={(e) => setGrado(e.target.value)} 
                   className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
                 >
+                  <optgroup label="Educación Inicial y Preparatoria">
+                    <option value="Inicial 1" className="text-slate-900 font-bold bg-white">Inicial 1</option>
+                    <option value="Inicial 2" className="text-slate-900 font-bold bg-white">Inicial 2</option>
+                    <option value="1ero Grado EGB" className="text-slate-900 font-bold bg-white">1ero Grado EGB (Preparatoria)</option>
+                  </optgroup>
                   <optgroup label="Educación General Básica (EGB)">
                     <option value="2do Grado EGB" className="text-slate-900 font-bold bg-white">2do Grado EGB</option>
                     <option value="3ro Grado EGB" className="text-slate-900 font-bold bg-white">3ro Grado EGB</option>
@@ -294,7 +299,7 @@ export default function AsignarCargaDocentePage() {
                   onChange={(e) => setParalelo(e.target.value)} 
                   className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
                 >
-                  {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'].map(p => (
+                  {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'U'].map(p => (
                     <option key={p} value={p} className="text-slate-900 font-bold bg-white">Paralelo {p}</option>
                   ))}
                 </select>

@@ -21,11 +21,21 @@ export default function RectorAsignaturasPage() {
   
   const [asignaturas, setAsignaturas] = useState<Asignatura[]>([])
   const [institucionId, setInstitucionId] = useState('')
-  const [filtroSubnivel, setFiltroSubnivel] = useState('Básica Elemental')
+  const [filtroSubnivel, setFiltroSubnivel] = useState('Inicial')
   const [nombreAsignatura, setNombreAsignatura] = useState('')
   
   const [editandoId, setEditandoId] = useState<number | null>(null)
   const [valorEdicion, setValorEdicion] = useState('')
+
+  // Catálogo completo de subniveles educativos
+  const subnivelesDisponibles = [
+    'Inicial',
+    'Preparatoria',
+    'Básica Elemental',
+    'Básica Media',
+    'Básica Superior',
+    'Bachillerato'
+  ]
 
   useEffect(() => {
     async function init() {
@@ -144,7 +154,7 @@ export default function RectorAsignaturasPage() {
           style={{ color: '#4b4c99' }}
           className="w-full p-3 border border-slate-300 rounded-xl font-bold text-xs bg-slate-50 outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] cursor-pointer shadow-2xs"
         >
-          {['Básica Elemental', 'Básica Media', 'Básica Superior', 'Bachillerato'].map(s => (
+          {subnivelesDisponibles.map(s => (
             <option key={s} value={s} className="text-slate-900 font-bold bg-white">{s}</option>
           ))}
         </select>
@@ -155,7 +165,7 @@ export default function RectorAsignaturasPage() {
         <input 
           value={nombreAsignatura} 
           onChange={(e) => setNombreAsignatura(e.target.value)}
-          placeholder={`Escriba el nombre de la nueva materia en ${filtroSubnivel}...`}
+          placeholder={`Escriba el nombre de la nueva materia o ámbito en ${filtroSubnivel}...`}
           className="flex-grow w-full p-3 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 placeholder:text-slate-400 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
         />
         <button 
@@ -182,7 +192,7 @@ export default function RectorAsignaturasPage() {
               {asignaturasFiltradas.length === 0 ? (
                 <tr>
                   <td className="p-12 text-center text-slate-500 font-medium italic">
-                    No hay asignaturas registradas para este subnivel.
+                    No hay asignaturas registradas para el subnivel {filtroSubnivel}.
                   </td>
                 </tr>
               ) : (

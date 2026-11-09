@@ -36,7 +36,18 @@ export default function RegistroAsistenciaPage() {
   const [estudiantes, setEstudiantes] = useState<any[]>([])
   const [asistenciaMap, setAsistenciaMap] = useState<{ [id: string]: string }>({})
 
-  const esDocenteDeAula = ['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB', '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(grado)
+  // Docentes de aula: Inicial 1, Inicial 2, 1ero Grado EGB (Preparatoria), y de 2do a 7mo EGB
+  const esDocenteDeAula = [
+    'Inicial 1', 
+    'Inicial 2', 
+    '1ero Grado EGB', 
+    '2do Grado EGB', 
+    '3ro Grado EGB', 
+    '4to Grado EGB', 
+    '5to Grado EGB', 
+    '6to Grado EGB', 
+    '7mo Grado EGB'
+  ].includes(grado)
 
   useEffect(() => {
     async function init() {
@@ -451,7 +462,6 @@ export default function RegistroAsistenciaPage() {
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {estudiantes.map((est, idx) => {
-                  const estadoActual = asistenciaMap[est.id] || 'Presente'
                   const estaGuardando = guardandoId === est.id
 
                   return (

@@ -162,7 +162,11 @@ export default function GestionEstudiantesPage() {
   }
 
   const detectarSubnivel = (gradoStr: string) => {
-    if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
+    if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) {
+      return 'Inicial'
+    } else if(['1ero Grado EGB'].includes(gradoStr)) {
+      return 'Preparatoria'
+    } else if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
       return 'Básica Elemental'
     } else if (['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(gradoStr)) {
       return 'Básica Media'

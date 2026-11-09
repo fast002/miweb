@@ -35,8 +35,18 @@ export default function ReporteAsistenciaPage() {
   const [estudiantes, setEstudiantes] = useState<any[]>([])
   const [reporteMap, setReporteMap] = useState<{ [estId: string]: { [estado: string]: number } }>({})
 
-  // Determinar si es docente de aula (EGB Elemental y Media)
-  const esDocenteDeAula = ['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB', '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(grado)
+  // Docentes de aula: Inicial 1, Inicial 2, 1ero Grado EGB (Preparatoria), y de 2do a 7mo EGB
+  const esDocenteDeAula = [
+    'Inicial 1',
+    'Inicial 2',
+    '1ero Grado EGB',
+    '2do Grado EGB',
+    '3ro Grado EGB',
+    '4to Grado EGB',
+    '5to Grado EGB',
+    '6to Grado EGB',
+    '7mo Grado EGB'
+  ].includes(grado)
 
   // 1. Cargar perfil, institución, año dinámico desde periodos_disponibles y asignaciones
   useEffect(() => {
@@ -251,7 +261,7 @@ export default function ReporteAsistenciaPage() {
     }
   }
 
-  // FUNCIÓN PROFESIONAL DE DESCARGA DIRECTA DE PDF
+  // Descarga directa de PDF
   const generarPdfAsistencia = async () => {
     if (estudiantes.length === 0) {
       alert('⚠ No hay estudiantes para generar el reporte de asistencia.')
@@ -263,7 +273,7 @@ export default function ReporteAsistenciaPage() {
       const { jsPDF } = await import('jspdf')
       const autoTable = (await import('jspdf-autotable')).default
 
-      const doc = new jsPDF('p', 'mm', 'a4') // Vertical
+      const doc = new jsPDF('p', 'mm', 'a4')
       const pageWidth = doc.internal.pageSize.getWidth()
 
       let logoBase64 = null
@@ -271,7 +281,7 @@ export default function ReporteAsistenciaPage() {
         logoBase64 = await convertirLogoABase64(logoUrl)
       }
 
-      // Encabezado institucional estilo membrete
+      // Encabezado institucional
       doc.setLineWidth(0.4)
       doc.rect(14, 12, pageWidth - 28, 22)
       doc.line(45, 12, 45, 34)
@@ -352,7 +362,7 @@ export default function ReporteAsistenciaPage() {
         }
       })
 
-      // Firma de responsabilidad al pie
+      // Firma al pie
       const finalY = (doc as any).lastAutoTable.finalY + 20
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(8)
@@ -409,7 +419,6 @@ export default function ReporteAsistenciaPage() {
             ← Volver al Registro Diario
           </button>
 
-          {/* BOTÓN DESCARGA DIRECTA PDF */}
           <button
             onClick={generarPdfAsistencia}
             disabled={generandoPdf || estudiantes.length === 0 || !anioLectivoVigente}
@@ -442,7 +451,7 @@ export default function ReporteAsistenciaPage() {
         </div>
       )}
 
-      {/* FILTROS DE REPORTE (Incluyendo Jornada) */}
+      {/* FILTROS DE REPORTE */}
       <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3.5 text-xs">
         <div>
           <label className="block text-slate-700 font-bold uppercase mb-1.5">Jornada</label>
@@ -461,7 +470,7 @@ export default function ReporteAsistenciaPage() {
           <select
             value={grado}
             onChange={(e) => handleGradoChange(e.target.value)}
-            className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer"
+            className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
           >
             {gradosUnicos.length === 0 ? (
               <option value="">Sin carga asignada</option>
@@ -476,7 +485,7 @@ export default function ReporteAsistenciaPage() {
           <select
             value={paralelo}
             onChange={(e) => setParalelo(e.target.value)}
-            className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer"
+            className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
           >
             {paralelosDisponibles.map((p) => (
               <option key={p} value={p}>Paralelo {p}</option>
@@ -497,7 +506,7 @@ export default function ReporteAsistenciaPage() {
             <select
               value={asignatura}
               onChange={(e) => setAsignatura(e.target.value)}
-              className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs cursor-pointer"
+              className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
             >
               {listaAsignaturas.map(mat => (
                 <option key={mat} value={mat}>{mat}</option>
@@ -524,7 +533,7 @@ export default function ReporteAsistenciaPage() {
       <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="p-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center text-xs font-bold uppercase text-slate-900">
           <span>
-            Consolidado: {jornadaSeleccionada} • {grado} "{paralelo}" — {esDocenteDeAula ? 'Registro General' : asignatura} ({trimestre} - {anioLectivoVigente || 'Sin periodo'})
+            Consolidado: {jornadaSeleccionada} • {grado} "{paralelo}" — {esDocenteDeAula ? 'Registro General' : asignatura} ({trimestre} • {anioLectivoVigente || 'Sin periodo'})
           </span>
           <span className="text-[10px] text-slate-500">
             Total Estudiantes: {estudiantes.length}

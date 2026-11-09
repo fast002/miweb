@@ -46,6 +46,15 @@ export default function InspectorDisciplinaPage() {
   const [fechaIncidente, setFechaIncidente] = useState(new Date().toISOString().split('T')[0])
   const [estadoInicial, setEstadoInicial] = useState('Pendiente de Revisión')
 
+  // Catálogo base de grados con Inicial 1, Inicial 2 y 1ero Grado EGB
+  const gradosEGB = [
+    'Inicial 1', 'Inicial 2', '1ero Grado EGB',
+    '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB',
+    '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB',
+    '8vo EGB', '9no EGB', '10mo EGB',
+    '1ro BGU', '2do BGU', '3ro BGU'
+  ]
+
   useEffect(() => {
     cargarDatosInspector()
   }, [])
@@ -340,13 +349,21 @@ export default function InspectorDisciplinaPage() {
     ventana.document.close()
   }
 
-  // Grados obtenidos tanto de los estudiantes activos como de las alertas existentes
+  // Grados obtenidos combinando el catálogo base con los datos existentes
   const gradosDisponibles = Array.from(
     new Set([
+      ...gradosEGB,
       ...estudiantesInstitucion.map(e => e.grado_curso),
       ...alertasInstitucionales.map(a => a.estudiantes?.grado_curso)
     ].filter(Boolean))
-  ).sort()
+  ).sort((a, b) => {
+    const indexA = gradosEGB.indexOf(a)
+    const indexB = gradosEGB.indexOf(b)
+    if (indexA !== -1 && indexB !== -1) return indexA - indexB
+    if (indexA !== -1) return -1
+    if (indexB !== -1) return 1
+    return a.localeCompare(b)
+  })
 
   const alertasFiltradas = alertasInstitucionales.filter((item) => {
     const est = item.estudiantes || {}
@@ -387,7 +404,7 @@ export default function InspectorDisciplinaPage() {
       <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <span className="font-bold text-[10px] px-3 py-1 rounded-xl uppercase tracking-wider border bg-blue-50 text-blue-700 border-blue-200 inline-block mb-1.5">
-            Inspección General • Periodo {anioLectivo} • [Control Consolidado]
+            Inspección General • Periodo {anioLectivo} [Control Consolidado]
           </span>
           <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
             Consolidado Institucional de Disciplina y Alertas

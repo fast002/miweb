@@ -15,9 +15,10 @@ export default function RectorPadresPage() {
   const [padresAgrupados, setPadresAgrupados] = useState<any[]>([])
   const [periodosDisponibles, setPeriodosDisponibles] = useState<string[]>([])
   
-  // Filtros superiores
+  // Filtros superiores en cascada
   const [anioLectivoFiltro, setAnioLectivoFiltro] = useState('')
   const [jornadaFiltro, setJornadaFiltro] = useState('MATUTINA')
+  const [subnivelFiltro, setSubnivelFiltro] = useState('TODOS')
   const [gradoFiltro, setGradoFiltro] = useState('')
   const [paraleloFiltro, setParaleloFiltro] = useState('')
   const [filtroTexto, setFiltroTexto] = useState('')
@@ -46,11 +47,32 @@ export default function RectorPadresPage() {
   const [editCedula, setEditCedula] = useState('')
   const [editTelefono, setEditTelefono] = useState('')
 
+  // Catálogo completo de grados ordenados
+  const gradosOrdenados = [
+    'Inicial 1', 'Inicial 2', '1ero Grado EGB',
+    '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB',
+    '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB',
+    '8vo EGB', '9no EGB', '10mo EGB',
+    '1ro BGU', '2do BGU', '3ro BGU'
+  ]
+
+  // Función para obtener subnivel exacto de cada grado
+  const obtenerSubnivelPorGrado = (gradoStr: string) => {
+    if (!gradoStr) return ''
+    if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) return 'Inicial'
+    if (['1ero Grado EGB'].includes(gradoStr)) return 'Preparatoria'
+    if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) return 'Básica Elemental'
+    if (['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(gradoStr)) return 'Básica Media'
+    if (['8vo EGB', '9no EGB', '10mo EGB'].includes(gradoStr) || gradoStr.includes('8vo') || gradoStr.includes('9no') || gradoStr.includes('10mo')) return 'Básica Superior'
+    if (gradoStr.includes('BGU') || gradoStr.includes('BT') || gradoStr.includes('Bachillerato')) return 'Bachillerato'
+    return 'General'
+  }
+
   useEffect(() => {
     cargarDatosIniciales()
   }, [])
 
-  // CARGA PRINCIPAL DESDE CERO
+  // CARGA PRINCIPAL
   const cargarDatosIniciales = async () => {
     try {
       setCargando(true)
@@ -60,7 +82,6 @@ export default function RectorPadresPage() {
         return
       }
 
-      // Obtener datos del docente y su institución
       const { data: doc } = await supabase
         .from('docentes')
         .select('*, instituciones(*)')
@@ -75,14 +96,12 @@ export default function RectorPadresPage() {
       setInstitucionId(doc.institucion_id)
       setNombreInstitucion(doc.instituciones?.nombre_institucion || 'Institución')
 
-      // Extraer periodos_disponibles de la tabla instituciones
       const institucion = doc.instituciones
       if (institucion && institucion.periodos_disponibles) {
         setPeriodosDisponibles(institucion.periodos_disponibles)
         setAnioLectivoFiltro(institucion.anio_lectivo_activo || institucion.periodos_disponibles[0])
       }
 
-      // Cargar estudiantes de la institución
       const { data: estData } = await supabase
         .from('estudiantes')
         .select('*')
@@ -107,11 +126,11 @@ export default function RectorPadresPage() {
     }
   }
 
-  // CARGA SEGURA CON FILTRO ESTRICTO DE INSTITUCIÓN
+  // CARGA DE REPRESENTANTES
   const cargarRepresentantes = async (instId: string) => {
     const { data: padresData, error: padresError } = await supabase
       .from('estudiante_representantes')
-      .select('*, estudiantes!inner(id, nombres, apellidos, grado_curso, paralelo, institucion_id, anio_lectivo)')
+      .select('*, estudiantes!inner(id, nombres, apellidos, grado_curso, paralelo, institucion_id, anio_lectivo, jornada, subnivel)')
       .eq('estudiantes.institucion_id', instId)
 
     if (padresError) {
@@ -151,25 +170,45 @@ export default function RectorPadresPage() {
     }
   }
 
-  // Listas dinámicas para filtros
+  // Listas dinámicas para filtros en cascada
   const gradosDisponibles = Array.from(new Set(
     estudiantesLista
-      .filter(e => (e.jornada || 'MATUTINA').toUpperCase() === jornadaFiltro.toUpperCase())
+      .filter(e => {
+        const coincideJornada = (e.jornada || 'MATUTINA').toUpperCase() === jornadaFiltro.toUpperCase()
+        const subnivelCalc = e.subnivel || obtenerSubnivelPorGrado(e.grado_curso)
+        const coincideSubnivel = subnivelFiltro === 'TODOS' || subnivelCalc === subnivelFiltro
+        return coincideJornada && coincideSubnivel
+      })
       .map(e => e.grado_curso)
-  ))
+  )).sort((a, b) => {
+    const iA = gradosOrdenados.indexOf(a)
+    const iB = gradosOrdenados.indexOf(b)
+    if (iA !== -1 && iB !== -1) return iA - iB
+    if (iA !== -1) return -1
+    if (iB !== -1) return 1
+    return a.localeCompare(b)
+  })
 
   const paralelosDisponibles = Array.from(new Set(
     estudiantesLista
-      .filter(e => (e.jornada || 'MATUTINA').toUpperCase() === jornadaFiltro.toUpperCase() && e.grado_curso === gradoFiltro)
+      .filter(e => {
+        const coincideJornada = (e.jornada || 'MATUTINA').toUpperCase() === jornadaFiltro.toUpperCase()
+        const subnivelCalc = e.subnivel || obtenerSubnivelPorGrado(e.grado_curso)
+        const coincideSubnivel = subnivelFiltro === 'TODOS' || subnivelCalc === subnivelFiltro
+        const coincideGrado = gradoFiltro ? e.grado_curso === gradoFiltro : true
+        return coincideJornada && coincideSubnivel && coincideGrado
+      })
       .map(e => e.paralelo || 'A')
-  ))
+  )).sort()
 
   const estudiantesFiltrados = estudiantesLista.filter(e => {
     const coincidePeriodo = anioLectivoFiltro ? e.anio_lectivo === anioLectivoFiltro : true
     const coincideJornada = (e.jornada || 'MATUTINA').toUpperCase() === jornadaFiltro.toUpperCase()
+    const subnivelCalc = e.subnivel || obtenerSubnivelPorGrado(e.grado_curso)
+    const coincideSubnivel = subnivelFiltro === 'TODOS' || subnivelCalc === subnivelFiltro
     const coincideGrado = gradoFiltro ? e.grado_curso === gradoFiltro : true
     const coincideParalelo = paraleloFiltro ? (e.paralelo || 'A') === paraleloFiltro : true
-    return coincidePeriodo && coincideJornada && coincideGrado && coincideParalelo
+    return coincidePeriodo && coincideJornada && coincideSubnivel && coincideGrado && coincideParalelo
   })
 
   useEffect(() => {
@@ -244,7 +283,7 @@ export default function RectorPadresPage() {
     }
   }
 
-  // ACCIÓN: Agregar estudiante adicional a representante existente
+  // ACCIÓN: Agregar estudiante adicional (+ Hijo)
   const handleAgregarHijoExtra = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!estudianteExtraId) {
@@ -388,22 +427,28 @@ export default function RectorPadresPage() {
         </div>
       )}
 
-      {/* FORMULARIO DE REGISTRO CON FILTROS EN CASCADA */}
+      {/* FORMULARIO DE REGISTRO CON FILTROS EN CASCADA (INCLUYE SUBNIVEL) */}
       <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
         <h2 className="font-bold text-slate-900 text-xs uppercase tracking-wide">Crear y Vincular Representante</h2>
         
         <form onSubmit={handleCrearPadre} className="space-y-4 text-xs">
           
-          {/* Filtros de Estudiantes: Jornada, Grado, Paralelo */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+          {/* Filtros de Estudiantes: Jornada, Subnivel, Grado, Paralelo */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5 bg-slate-50 p-4 rounded-2xl border border-slate-200">
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5">Jornada</label>
               <select
                 value={jornadaFiltro}
                 onChange={(e) => {
                   setJornadaFiltro(e.target.value)
-                  const gradosJ = Array.from(new Set(estudiantesLista.filter(est => (est.jornada || 'MATUTINA').toUpperCase() === e.target.value.toUpperCase()).map(est => est.grado_curso)))
+                  const gradosJ = Array.from(new Set(estudiantesLista.filter(est => {
+                    const matchJor = (est.jornada || 'MATUTINA').toUpperCase() === e.target.value.toUpperCase()
+                    const subCalc = est.subnivel || obtenerSubnivelPorGrado(est.grado_curso)
+                    const matchSub = subnivelFiltro === 'TODOS' || subCalc === subnivelFiltro
+                    return matchJor && matchSub
+                  }).map(est => est.grado_curso)))
                   if (gradosJ.length > 0) setGradoFiltro(gradosJ[0] as string)
+                  else setGradoFiltro('')
                 }}
                 className="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none shadow-2xs"
               >
@@ -414,19 +459,51 @@ export default function RectorPadresPage() {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5">Año / Grado de Básica</label>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5">Subnivel</label>
+              <select
+                value={subnivelFiltro}
+                onChange={(e) => {
+                  const nuevoSub = e.target.value
+                  setSubnivelFiltro(nuevoSub)
+                  const gradosSub = Array.from(new Set(estudiantesLista.filter(est => {
+                    const matchJor = (est.jornada || 'MATUTINA').toUpperCase() === jornadaFiltro.toUpperCase()
+                    const subCalc = est.subnivel || obtenerSubnivelPorGrado(est.grado_curso)
+                    const matchSub = nuevoSub === 'TODOS' || subCalc === nuevoSub
+                    return matchJor && matchSub
+                  }).map(est => est.grado_curso)))
+                  if (gradosSub.length > 0) setGradoFiltro(gradosSub[0] as string)
+                  else setGradoFiltro('')
+                }}
+                className="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none shadow-2xs"
+              >
+                <option value="TODOS" className="text-slate-900 font-bold bg-white">Todos los Subniveles</option>
+                <option value="Inicial" className="text-slate-900 font-bold bg-white">Inicial (1 y 2)</option>
+                <option value="Preparatoria" className="text-slate-900 font-bold bg-white">Preparatoria (1ero EGB)</option>
+                <option value="Básica Elemental" className="text-slate-900 font-bold bg-white">Básica Elemental (2do a 4to)</option>
+                <option value="Básica Media" className="text-slate-900 font-bold bg-white">Básica Media (5to a 7mo)</option>
+                <option value="Básica Superior" className="text-slate-900 font-bold bg-white">Básica Superior (8vo a 10mo)</option>
+                <option value="Bachillerato" className="text-slate-900 font-bold bg-white">Bachillerato (1ro a 3ro)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5">Año / Grado</label>
               <select
                 value={gradoFiltro}
                 onChange={(e) => {
                   setGradoFiltro(e.target.value)
                   const paralelosG = Array.from(new Set(estudiantesLista.filter(est => est.grado_curso === e.target.value).map(est => est.paralelo || 'A')))
                   if (paralelosG.length > 0) setParaleloFiltro(paralelosG[0] as string)
+                  else setParaleloFiltro('A')
                 }}
                 className="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none shadow-2xs"
               >
                 {gradosDisponibles.map(g => (
                   <option key={g} value={g} className="text-slate-900 font-bold bg-white">{g}</option>
                 ))}
+                {gradosDisponibles.length === 0 && (
+                  <option value="" className="text-slate-900 font-bold bg-white">Sin cursos registrados</option>
+                )}
               </select>
             </div>
 
@@ -440,6 +517,9 @@ export default function RectorPadresPage() {
                 {paralelosDisponibles.map(par => (
                   <option key={par} value={par} className="text-slate-900 font-bold bg-white">Paralelo "{par}"</option>
                 ))}
+                {paralelosDisponibles.length === 0 && (
+                  <option value="" className="text-slate-900 font-bold bg-white">Paralelo "A"</option>
+                )}
               </select>
             </div>
           </div>
@@ -455,11 +535,11 @@ export default function RectorPadresPage() {
             >
               {estudiantesFiltrados.map((est) => (
                 <option key={est.id} value={est.id} className="text-slate-900 font-bold bg-white">
-                  {est.apellidos} {est.nombres} — Paralelo "{est.paralelo}"
+                  {est.apellidos} {est.nombres} — {est.grado_curso} "{est.paralelo}"
                 </option>
               ))}
               {estudiantesFiltrados.length === 0 && (
-                <option value="" className="text-slate-900 font-bold bg-white">No hay estudiantes disponibles en este curso/paralelo</option>
+                <option value="" className="text-slate-900 font-bold bg-white">No hay estudiantes disponibles bajo los filtros seleccionados</option>
               )}
             </select>
           </div>

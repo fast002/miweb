@@ -27,7 +27,7 @@ export default function HistoricoAcademicoPage() {
 
   // Filtros de búsqueda directiva
   const [jornadaSeleccionada, setJornadaSeleccionada] = useState('MATUTINA')
-  const [gradoSeleccionado, setGradoSeleccionado] = useState('8vo EGB')
+  const [gradoSeleccionado, setGradoSeleccionado] = useState('Inicial 1')
   const [paraleloSeleccionado, setParaleloSeleccionado] = useState('A')
   const [asignaturaSeleccionada, setAsignaturaSeleccionada] = useState('')
   const [estudianteSeleccionadoId, setEstudianteSeleccionadoId] = useState('')
@@ -43,14 +43,16 @@ export default function HistoricoAcademicoPage() {
   const [todasCalificacionesCurso, setTodasCalificacionesCurso] = useState<any[]>([])
   const [complementariosEstudiante, setComplementariosEstudiante] = useState<any>({})
 
+  // Catálogo ampliado con Inicial 1, Inicial 2 y 1ero Grado EGB
   const gradosEGB = [
+    'Inicial 1', 'Inicial 2', '1ero Grado EGB',
     '2do Grado EGB', '3ro Grado EGB', '4to Grado EGB',
     '5to Grado EGB', '6to Grado EGB', '7mo Grado EGB',
     '8vo EGB', '9no EGB', '10mo EGB',
     '1er Año BGU', '2do Año BGU', '3er Año BGU',
     '1ro BGU', '2do BGU', '3ro BGU'
   ]
-  const paralelos = ['A', 'B', 'C', 'D', 'E']
+  const paralelos = ['A', 'B', 'C', 'D', 'E', 'U']
   const jornadas = ['MATUTINA', 'VESPERTINA', 'NOCTURNA']
 
   // Normalizador de texto para comparar materias sin fallos de tildes o mayúsculas
@@ -150,15 +152,34 @@ export default function HistoricoAcademicoPage() {
         }
 
         if (unicas.length === 0) {
-          unicas = [
-            'LENGUA Y LITERATURA',
-            'MATEMÁTICAS',
-            'ESTUDIOS SOCIALES',
-            'CIENCIAS NATURALES',
-            'INGLÉS',
-            'EDUCACIÓN FÍSICA',
-            'EDUCACIÓN CULTURAL Y ARTÍSTICA'
-          ]
+          if (gradoSeleccionado === 'Inicial 1' || gradoSeleccionado === 'Inicial 2') {
+            unicas = [
+              'IDENTIDAD Y AUTONOMÍA',
+              'CONVIVENCIA',
+              'RELACIONES CON EL MEDIO NATURAL Y CULTURAL',
+              'RELACIONES LÓGICO-MATEMÁTICAS',
+              'COMPRENSIÓN Y EXPRESIÓN DEL LENGUAJE',
+              'EXPRESIÓN ARTÍSTICA',
+              'EXPRESIÓN CORPORAL Y MOTRICIDAD'
+            ]
+          } else if (gradoSeleccionado === '1ero Grado EGB') {
+            unicas = [
+              'CURRÍCULO INTEGRADOR POR ÁMBITOS DE APRENDIZAJE',
+              'EDUCACIÓN CULTURAL Y ARTÍSTICA',
+              'EDUCACIÓN FÍSICA',
+              'INGLÉS'
+            ]
+          } else {
+            unicas = [
+              'LENGUA Y LITERATURA',
+              'MATEMÁTICAS',
+              'ESTUDIOS SOCIALES',
+              'CIENCIAS NATURALES',
+              'INGLÉS',
+              'EDUCACIÓN FÍSICA',
+              'EDUCACIÓN CULTURAL Y ARTÍSTICA'
+            ]
+          }
         }
 
         setAsignaturasDelCurso(unicas)
@@ -205,7 +226,7 @@ export default function HistoricoAcademicoPage() {
         }
       }
 
-      // 2. Traer todas las calificaciones para estos estudiantes sin importar el docente
+      // 2. Calificaciones
       const estIds = estFiltradosJornada.map(e => e.id)
       if (estIds.length > 0) {
         const { data: cals } = await supabase
@@ -265,10 +286,14 @@ export default function HistoricoAcademicoPage() {
     c => c.estudiante_id === estudianteSeleccionadoId
   )
 
-  // Subnivel educativo
+  // Subnivel educativo actualizado con Inicial y Preparatoria
   const obtenerNombreSubnivel = (gradoStr: string) => {
     if (!gradoStr) return ''
-    if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
+    if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) {
+      return 'Inicial'
+    } else if (['1ero Grado EGB'].includes(gradoStr)) {
+      return 'Preparatoria'
+    } else if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
       return 'Básica Elemental'
     } else if (['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB'].includes(gradoStr)) {
       return 'Básica Media'
@@ -281,7 +306,7 @@ export default function HistoricoAcademicoPage() {
   }
 
   const subnivelActual = obtenerNombreSubnivel(gradoSeleccionado)
-  const esBasicaElemental = subnivelActual === 'Básica Elemental'
+  const esNivelContinuo = subnivelActual === 'Inicial' || subnivelActual === 'Preparatoria' || subnivelActual === 'Básica Elemental'
   const esSuperiorOBachillerato = subnivelActual === 'Básica Superior' || subnivelActual === 'Bachillerato'
 
   const obtenerEscalaElemental = (nota: number) => {
@@ -328,12 +353,10 @@ export default function HistoricoAcademicoPage() {
   let totalSupletorios = 0
 
   const filasConsolidadoProcesadas = estudiantesCurso.map(est => {
-    // Filtrar todos los registros de notas de este alumno en esta asignatura
     const calsEstudianteMateria = todasCalificacionesCurso.filter(
       c => c.estudiante_id === est.id && coincidenMaterias(c.asignatura, asignaturaSeleccionada)
     )
 
-    // Si existen trimestres registrados (T1, T2, T3)
     const t1 = Number(calsEstudianteMateria.find(c => c.trimestre === 'Trimestre 1')?.promedio_parcial) || 0
     const t2 = Number(calsEstudianteMateria.find(c => c.trimestre === 'Trimestre 2')?.promedio_parcial) || 0
     const t3 = Number(calsEstudianteMateria.find(c => c.trimestre === 'Trimestre 3')?.promedio_parcial) || 0
@@ -345,12 +368,10 @@ export default function HistoricoAcademicoPage() {
     if (notasTrimestrales.length > 0) {
       promedio = Number((notasTrimestrales.reduce((a, b) => a + b, 0) / notasTrimestrales.length).toFixed(2))
     } else {
-      // Si solo hay un registro global
       const regUnico = calsEstudianteMateria[0]
       promedio = Number(regUnico?.promedio_parcial || regUnico?.calificacion_final || 0)
     }
 
-    // Supletorio si aplica
     const supletorioVal = regSupletorio?.examen_supletorio ? Number(regSupletorio.examen_supletorio) : 0
     if (esSuperiorOBachillerato && supletorioVal > 0) {
       promedio = Number(((promedio + supletorioVal) / 2).toFixed(2))
@@ -374,7 +395,6 @@ export default function HistoricoAcademicoPage() {
 
   const estudianteActualObj = estudiantesCurso.find(e => e.id === estudianteSeleccionadoId)
 
-  // Función para convertir Logo a Base64 para el PDF
   const convertirLogoABase64 = async (url: string) => {
     try {
       const response = await fetch(url)
@@ -535,8 +555,8 @@ export default function HistoricoAcademicoPage() {
         })
 
         if (tipoTrimestreReporte !== 'Anual') {
-          const headers = esBasicaElemental
-            ? ['Asignaturas', 'Calificación', 'Escala', 'Equivalencia']
+          const headers = esNivelContinuo
+            ? ['Asignaturas / Ámbitos', 'Calificación', 'Escala', 'Equivalencia']
             : ['Asignaturas', 'Ev. Formativa', '70%', 'Ev. Sumativa', '30%', 'Promedio', 'Cualitativo']
 
           const body = asignaturasDelCurso.map((asig) => {
@@ -550,7 +570,7 @@ export default function HistoricoAcademicoPage() {
             const sumativo = Number(reg?.proyecto_interdisciplinar || reg?.evaluacion_estructurada || prom)
             const sumativo30 = Number((sumativo * 0.30).toFixed(2))
 
-            if (esBasicaElemental) {
+            if (esNivelContinuo) {
               return [
                 asig,
                 prom > 0 ? prom.toFixed(2) : '0.00',
@@ -581,7 +601,7 @@ export default function HistoricoAcademicoPage() {
         } else {
           const headers = esSuperiorOBachillerato
             ? ['Asignaturas', '1er Trim', '2do Trim', '3er Trim', 'Supletorio', 'Prom. Anual', 'Cualitativa']
-            : ['Asignaturas', '1er Trim', '2do Trim', '3er Trim', 'Prom. Anual', 'Cualitativa']
+            : ['Asignaturas / Ámbitos', '1er Trim', '2do Trim', '3er Trim', 'Prom. Anual', 'Cualitativa']
 
           const body = asignaturasDelCurso.map((asig) => {
             const regT1 = calificacionesEstudianteActual.find(c => coincidenMaterias(c.asignatura, asig) && (c.trimestre || '').includes('Trimestre 1'))
@@ -721,7 +741,7 @@ export default function HistoricoAcademicoPage() {
             style={{ backgroundColor: '#45b3a5', color: '#0f2925' }}
             className="px-5 py-2.5 font-bold text-xs rounded-xl shadow-2xs transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
-            <span></span> {generandoPdf ? 'Generando PDF...' : 'Descargar PDF Oficial'}
+            <span>📄</span> {generandoPdf ? 'Generando PDF...' : 'Descargar PDF Oficial'}
           </button>
           <button
             onClick={() => router.push('/rector')}
@@ -935,7 +955,7 @@ export default function HistoricoAcademicoPage() {
               <thead className="bg-slate-50 text-slate-900 font-bold uppercase text-[10px]">
                 <tr>
                   <th className="p-3 border border-slate-200 text-center w-12">Nro</th>
-                  <th className="p-3 border border-slate-200">Asignatura</th>
+                  <th className="p-3 border border-slate-200">Asignatura / Ámbito</th>
                   <th className="p-3 border border-slate-200 text-center w-28">Promedio</th>
                   <th className="p-3 border border-slate-200 text-center w-24">Escala</th>
                   <th className="p-3 border border-slate-200 text-center w-36">Estado</th>
