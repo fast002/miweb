@@ -17,6 +17,7 @@ function ContenidoVerProyecto() {
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
 
   const [proyectoRaw, setProyectoRaw] = useState<any>(null)
+  const [docente, setDocente] = useState<any>(null)
   const [plan, setPlan] = useState<any>(null)
 
   const normalizarTexto = (valor: any): string => {
@@ -97,6 +98,16 @@ function ContenidoVerProyecto() {
         }
 
         setProyectoRaw(data)
+
+        if (data?.docente_id) {
+          const { data: docData } = await supabase
+            .from('docentes')
+            .select('*')
+            .eq('id', data.docente_id)
+            .maybeSingle()
+
+          if (docData) setDocente(docData)
+        }
 
         let estructura = data.filas_saberes
         if (typeof estructura === 'string') {
@@ -212,6 +223,8 @@ function ContenidoVerProyecto() {
     }
   }
 
+  const nombreDocenteStr = docente ? `${docente.nombres || ''} ${docente.apellidos || ''}`.trim() : 'Docente Responsable'
+
   const handleDescargarPDF = async () => {
     setGenerandoPdf(true)
     try {
@@ -235,7 +248,7 @@ function ContenidoVerProyecto() {
         ],
         [
           `Grado/Curso y paralelo: ${proyectoRaw?.grado_curso || ''} "${proyectoRaw?.paralelo || 'A'}"`,
-          `Docentes: Lic. Fernando Urgilez / Equipo Docente`
+          `Docentes: ${nombreDocenteStr}`
         ],
         [
           `Duración: ${proyectoRaw?.no_semanas || 2} semanas`,
@@ -412,7 +425,7 @@ function ContenidoVerProyecto() {
         theme: 'grid',
         body: [
           [
-            'REALIZADO POR:\n\n\n\nLic. Fernando Urgilez\nFECHA: ___________________',
+            `REALIZADO POR:\n\n\n\n${nombreDocenteStr}\nFECHA: ___________________`,
             'REVISADO POR:\n\n\n\nComisión Técnico-Pedagógica\nFECHA: ___________________',
             'APROBADO POR:\n\n\n\nAutoridad Institucional\nFECHA: ___________________'
           ]
@@ -568,7 +581,7 @@ function ContenidoVerProyecto() {
             type="button"
             onClick={handleDescargarWord}
             disabled={generandoWord}
-            className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-2xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
           >
             {generandoWord ? 'Generando Word...' : 'Descargar Word'}
           </button>
@@ -576,7 +589,7 @@ function ContenidoVerProyecto() {
           <button
             type="button"
             onClick={() => window.print()}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-2xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
           >
             Imprimir
           </button>
@@ -612,7 +625,7 @@ function ContenidoVerProyecto() {
             <div><strong>Institución educativa:</strong> {proyectoRaw?.instituciones?.nombre_institucion || '16 DE ABRIL'}</div>
             <div><strong>Año lectivo:</strong> {proyectoRaw?.instituciones?.anio_lectivo_activo || '2026–2027'}</div>
             <div><strong>Grado/Curso y paralelo:</strong> {proyectoRaw?.grado_curso} "{proyectoRaw?.paralelo || 'A'}"</div>
-            <div><strong>Docentes:</strong> Lic. Fernando Urgilez / Equipo Docente</div>
+            <div><strong>Docentes:</strong> {nombreDocenteStr}</div>
             <div><strong>Duración:</strong> {proyectoRaw?.no_semanas || 2} semanas</div>
             <div><strong>Trimestre:</strong> {proyectoRaw?.trimestre || '1'}</div>
           </div>
@@ -1063,7 +1076,7 @@ function ContenidoVerProyecto() {
               <tr>
                 <td className="border border-black p-2.5 align-top" style={{ width: '33.33%', height: '70pt' }}>
                   <strong>REALIZADO POR:</strong><br /><br /><br /><br />
-                  Lic. Fernando Urgilez<br />
+                  {nombreDocenteStr}<br />
                   <strong>FECHA:</strong> ______________________
                 </td>
                 <td className="border border-black p-2.5 align-top" style={{ width: '33.33%', height: '70pt' }}>

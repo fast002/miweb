@@ -110,12 +110,12 @@ export default function AutoridadPage() {
     }
   }
 
-  // Crear Docente con Validación de Límite
+  // Crear Docente con Validación de Límite (Verificando activo y estado)
   const handleCrearDocente = async (e: React.FormEvent) => {
     e.preventDefault()
     setMensaje(null)
 
-    const activosCount = docentes.filter(d => d.activo !== false).length
+    const activosCount = docentes.filter(d => d.activo !== false && d.estado === 'activo').length
 
     if (activosCount >= limiteDocentes) {
       setMensaje({
@@ -156,6 +156,7 @@ export default function AutoridadPage() {
             rol: 'docente',
             es_superadmin: false,
             activo: true,
+            estado: 'activo',
             requiere_cambio_password: true,
             requiere_cambio_clave: true
           }])
@@ -254,7 +255,7 @@ export default function AutoridadPage() {
     }
   }
 
-  // Inactivar / Activar Docente
+  // Inactivar / Activar Docente (Actualizando ambas columnas: activo y estado)
   const handleToggleActivoDocente = async (docenteId: string, estadoActual: boolean, nombreDocente: string) => {
     const nuevoEstado = !estadoActual
     const accionTexto = nuevoEstado ? 'activar' : 'inactivar'
@@ -266,7 +267,10 @@ export default function AutoridadPage() {
     try {
       const { error } = await supabase
         .from('docentes')
-        .update({ activo: nuevoEstado })
+        .update({ 
+          activo: nuevoEstado,
+          estado: nuevoEstado ? 'activo' : 'inactivo'
+        })
         .eq('id', docenteId)
 
       if (error) throw error
@@ -292,7 +296,7 @@ export default function AutoridadPage() {
     )
   }
 
-  const docentesActivosCount = docentes.filter(d => d.activo !== false).length
+  const docentesActivosCount = docentes.filter(d => d.activo !== false && d.estado === 'activo').length
   const licenciasDisponibles = limiteDocentes - docentesActivosCount
 
   const fechaVencimientoFormatted = licenciaInfo?.fecha_vencimiento 
@@ -338,7 +342,8 @@ export default function AutoridadPage() {
             </h1>
             <p className="text-xs text-slate-500 font-semibold mt-0.5 flex items-center gap-1.5 flex-wrap">
               <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
-              {autoridad?.instituciones?.nombre_institucion || 'Unidad Educativa'} • <strong className="text-slate-700">Bienvenido/a, {autoridad?.nombres} {autoridad?.apellidos}</strong>
+              {autoridad?.instituciones?.nombre_institucion || 'Unidad Educativa'}
+              <strong className="text-slate-700">Bienvenido/a, {autoridad?.nombres} {autoridad?.apellidos}</strong>
               <button 
                 onClick={() => fileInputRef.current?.click()} 
                 className="text-[10px] font-bold text-[#4b4c99] hover:underline ml-1 cursor-pointer"
@@ -502,7 +507,7 @@ export default function AutoridadPage() {
                   </tr>
                 ) : (
                   docentes.map((doc) => {
-                    const estaActivo = doc.activo !== false
+                    const estaActivo = doc.activo !== false && doc.estado === 'activo'
 
                     return (
                       <tr key={doc.id} className={`hover:bg-slate-50/80 transition-colors ${!estaActivo ? 'bg-slate-50/60 opacity-75' : ''}`}>
@@ -575,7 +580,7 @@ export default function AutoridadPage() {
                 <input
                   type="text"
                   required
-                  value={editApellidos}
+                  value={editNombres}
                   onChange={(e) => setEditApellidos(e.target.value)}
                   className="w-full p-3 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
                 />

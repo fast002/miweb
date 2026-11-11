@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 
@@ -497,6 +497,7 @@ export default function SuperAdminDashboardPage() {
             rol: rolUsuario,
             es_superadmin: false,
             activo: true,
+            estado: 'activo',
             requiere_cambio_password: true,
             requiere_cambio_clave: true
           }])
@@ -576,12 +577,20 @@ export default function SuperAdminDashboardPage() {
     }
   }
 
-  // Activar / Inactivar docente
-  const handleToggleEstadoDocente = async (docenteId: string, estadoActual: boolean) => {
+  // Activar / Inactivar docente validando y actualizando AMBAS columnas (activo Y estado)
+  const handleToggleEstadoDocente = async (docenteId: string, estadoActualActivo: boolean) => {
     try {
-      const { error } = await supabase.from('docentes').update({ activo: !estadoActual }).eq('id', docenteId)
+      const nuevoEstadoActivo = !estadoActualActivo
+      const nuevoEstadoTexto = nuevoEstadoActivo ? 'activo' : 'inactivo'
+
+      const { error } = await supabase.from('docentes').update({ 
+        activo: nuevoEstadoActivo,
+        estado: nuevoEstadoTexto
+      }).eq('id', docenteId)
+
       if (error) throw error
-      setMensaje(`Acceso del usuario ${!estadoActual ? 'ACTIVADO' : 'INACTIVADO'} correctamente.`)
+
+      setMensaje(`Acceso del usuario ${nuevoEstadoActivo ? 'ACTIVADO' : 'INACTIVADO'} correctamente.`)
       cargarDatos()
     } catch (err: any) {
       setMensaje('Error: ' + err.message)
@@ -874,75 +883,80 @@ export default function SuperAdminDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {docentesLista.map((doc) => (
-                    <tr key={doc.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="p-3.5 font-bold text-slate-800">{doc.nombres} {doc.apellidos}</td>
-                      <td className="p-3.5 text-slate-600">{doc.email}</td>
-                      
-                      <td className="p-3.5">
-                        {doc.es_superadmin ? (
-                          <span className="text-[11px] font-bold text-[#4b4c99] uppercase">Superadministrador</span>
-                        ) : (
-                          <select
-                            value={doc.institucion_id || ''}
-                            onChange={(e) => handleCambiarInstitucionDocente(doc.id, e.target.value)}
-                            className="p-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none max-w-[220px] shadow-2xs cursor-pointer"
-                          >
-                            {instituciones.map((inst) => (
-                              <option key={inst.id} value={inst.id}>
-                                {inst.nombre_institucion}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </td>
+                  {docentesLista.map((doc) => {
+                    // Validar ambas columnas: activo y estado
+                    const estaActivo = doc.activo !== false && doc.estado === 'activo'
 
-                      <td className="p-3.5">
-                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase inline-block ${
-                          doc.rol === 'rector' ? 'bg-purple-100 text-purple-800' :
-                          doc.rol === 'vicerrector' ? 'bg-indigo-100 text-indigo-800' :
-                          doc.rol === 'inspector' ? 'bg-amber-100 text-amber-800' :
-                          doc.rol === 'secretaria' ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-700'
-                        }`}>
-                          {doc.rol || 'docente'}
-                        </span>
-                      </td>
-                      <td className="p-3.5">
-                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase inline-block ${
-                          doc.activo !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                        }`}>
-                          {doc.activo !== false ? 'Activo' : 'Inactivo'}
-                        </span>
-                      </td>
-                      <td className="p-3.5 text-center">
-                        {!doc.es_superadmin && (
-                          <button 
-                            onClick={() => handleToggleEstadoDocente(doc.id, doc.activo !== false)}
-                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
-                              doc.activo !== false 
-                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-700' 
-                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
-                            }`}
-                          >
-                            {doc.activo !== false ? 'Inactivar' : 'Activar'}
-                          </button>
-                        )}
-                      </td>
-                      <td className="p-3.5 text-center">
-                        {!doc.es_superadmin && (
-                          <button 
-                            onClick={() => handleResetearPasswordSuperadmin(doc.id, doc.email, doc.nombres)}
-                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1.5"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"></path>
-                            </svg>
-                            Resetear a 123456
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                    return (
+                      <tr key={doc.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="p-3.5 font-bold text-slate-800">{doc.nombres} {doc.apellidos}</td>
+                        <td className="p-3.5 text-slate-600">{doc.email}</td>
+                        
+                        <td className="p-3.5">
+                          {doc.es_superadmin ? (
+                            <span className="text-[11px] font-bold text-[#4b4c99] uppercase">Superadministrador</span>
+                          ) : (
+                            <select
+                              value={doc.institucion_id || ''}
+                              onChange={(e) => handleCambiarInstitucionDocente(doc.id, e.target.value)}
+                              className="p-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none max-w-[220px] shadow-2xs cursor-pointer"
+                            >
+                              {instituciones.map((inst) => (
+                                <option key={inst.id} value={inst.id}>
+                                  {inst.nombre_institucion}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+
+                        <td className="p-3.5">
+                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase inline-block ${
+                            doc.rol === 'rector' ? 'bg-purple-100 text-purple-800' :
+                            doc.rol === 'vicerrector' ? 'bg-indigo-100 text-indigo-800' :
+                            doc.rol === 'inspector' ? 'bg-amber-100 text-amber-800' :
+                            doc.rol === 'secretaria' ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {doc.rol || 'docente'}
+                          </span>
+                        </td>
+                        <td className="p-3.5">
+                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase inline-block ${
+                            estaActivo ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                          }`}>
+                            {estaActivo ? 'Activo' : 'Inactivo'}
+                          </span>
+                        </td>
+                        <td className="p-3.5 text-center">
+                          {!doc.es_superadmin && (
+                            <button 
+                              onClick={() => handleToggleEstadoDocente(doc.id, estaActivo)}
+                              className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                                estaActivo 
+                                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700' 
+                                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {estaActivo ? 'Inactivar' : 'Activar'}
+                            </button>
+                          )}
+                        </td>
+                        <td className="p-3.5 text-center">
+                          {!doc.es_superadmin && (
+                            <button 
+                              onClick={() => handleResetearPasswordSuperadmin(doc.id, doc.email, doc.nombres)}
+                              className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"></path>
+                              </svg>
+                              Resetear a 123456
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

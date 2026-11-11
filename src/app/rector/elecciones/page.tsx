@@ -452,6 +452,120 @@ export default function EleccionesRectorPage() {
     doc.save(`Acta_Final_Escrutinio_${anioActivo}.pdf`)
   }
 
+  // DESCARGAR ACTA DE RESULTADOS POR JORNADA
+  const imprimirActaPorJornada = async (jornadaNombre: string) => {
+    try {
+      const { jsPDF } = await import('jspdf')
+      const autoTable = (await import('jspdf-autotable')).default
+      const doc = new jsPDF('p', 'mm', 'a4')
+
+      const votosJornadaIds = new Set<string>()
+      padronVotantes.forEach(item => {
+        const est = item.estudiantes
+        const estJornada = (est?.jornada || 'MATUTINA').toUpperCase()
+        if (item.ya_voto && item.codigo_papeleta && estJornada === jornadaNombre.toUpperCase()) {
+          votosJornadaIds.add(item.codigo_papeleta)
+        }
+      })
+
+      const votosEstaJornada = votosAuditoria.filter(v => votosJornadaIds.has(v.codigo_papeleta))
+      const totalVotosJornada = votosEstaJornada.length
+
+      const resultadosJornada: { [key: string]: number } = { BLANCO: 0, NULO: 0 }
+      listas.forEach(l => { resultadosJornada[l.id] = 0 })
+      
+      votosEstaJornada.forEach(v => {
+        if (resultadosJornada[v.opcion_voto] !== undefined) {
+          resultadosJornada[v.opcion_voto]++
+        } else {
+          resultadosJornada[v.opcion_voto] = 1
+        }
+      })
+
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(13)
+      doc.text(`ACTA DE ESCRUTINIO PARCIAL - JORNADA ${jornadaNombre.toUpperCase()}`, 105, 16, { align: 'center' })
+      doc.setFontSize(9)
+      doc.setFont('helvetica', 'normal')
+      doc.text(`${eleccion?.titulo || 'Elección Consejo Estudiantil'} • Periodo: ${anioActivo}`, 105, 22, { align: 'center' })
+
+      const filas = listas.map(l => {
+        const votos = resultadosJornada[l.id] || 0
+        const porc = totalVotosJornada > 0 ? ((votos / totalVotosJornada) * 100).toFixed(2) : '0.00'
+        return [l.numero_lista, l.nombre_lista, l.candidato_presidente, String(votos), `${porc}%`]
+      })
+
+      filas.push(['-', 'VOTOS BLANCOS', 'N/A', String(resultadosJornada['BLANCO'] || 0), totalVotosJornada > 0 ? (((resultadosJornada['BLANCO'] || 0) / totalVotosJornada) * 100).toFixed(2) + '%' : '0.00%'])
+      filas.push(['-', 'VOTOS NULOS', 'N/A', String(resultadosJornada['NULO'] || 0), totalVotosJornada > 0 ? (((resultadosJornada['NULO'] || 0) / totalVotosJornada) * 100).toFixed(2) + '%' : '0.00%'])
+
+      autoTable(doc, {
+        startY: 28,
+        theme: 'grid',
+        head: [['Lista', 'Nombre de la Lista', 'Candidato Presidencial', 'Votos Obtenidos', 'Porcentaje']],
+        body: filas,
+        headStyles: { fillColor: [75, 76, 153], fontSize: 8, halign: 'center' },
+        styles: { fontSize: 8, cellPadding: 3, halign: 'center' },
+        columnStyles: { 1: { halign: 'left' }, 2: { halign: 'left' } }
+      })
+
+      const finalY = (doc as any).lastAutoTable.finalY + 16
+      doc.setFontSize(8)
+      doc.text(`Total Sufragantes en Jornada ${jornadaNombre}: ${totalVotosJornada} alumnos`, 14, finalY)
+
+      doc.line(30, finalY + 30, 80, finalY + 30)
+      doc.text('Delegado(a) de Mesa / Jornada', 55, finalY + 34, { align: 'center' })
+
+      doc.line(130, finalY + 30, 180, finalY + 30)
+      doc.text('Tribunal Electoral', 155, finalY + 34, { align: 'center' })
+
+      doc.save(`Acta_Resultados_Jornada_${jornadaNombre}_${anioActivo}.pdf`)
+    } catch (e: any) {
+      mostrarAlerta('Error al Generar Acta', e.message)
+    }
+  }
+
+  // DESCARGAR TALONARIO COMPLETO (VOTOS 1 A 1) FILTRADO POR JORNADA EN UN SOLO PDF
+  const imprimirTalonarioPorJornada = async (jornadaNombre: string) => {
+    try {
+      // 1. Obtener los tokens/papeletas de los estudiantes de esta jornada
+      const tokensJornada = new Set<string>()
+      padronVotantes.forEach(item => {
+        const est = item.estudiantes
+        const estJornada = (est?.jornada || 'MATUTINA').toUpperCase()
+        if (item.ya_voto && item.codigo_papeleta && estJornada === jornadaNombre.toUpperCase()) {
+          tokensJornada.add(item.codigo_papeleta)
+        }
+      })
+
+      const votosEstaJornada = votosAuditoria.filter(v => tokensJornada.has(v.codigo_papeleta))
+
+      if (votosEstaJornada.length === 0) {
+        mostrarAlerta('Sin Votos', `No se encontraron votos registrados para la jornada ${jornadaNombre}.`)
+        return
+      }
+
+      const { jsPDF } = await import('jspdf')
+      const doc = new jsPDF('p', 'mm', 'a4')
+
+      let logoB64: string | null = null
+      if (logoInstitucion) {
+        logoB64 = await convertirImagenBase64(logoInstitucion)
+      }
+
+      const fotosCandidatosMap = await prepararMapaImagenesCandidatos()
+
+      votosEstaJornada.forEach((voto, idx) => {
+        if (idx > 0) doc.addPage()
+        const codigoPapeleta = voto.codigo_papeleta || `PAP-${jornadaNombre}-${idx + 1}`
+        renderizarPapeletaPagina(doc, voto, codigoPapeleta, logoB64, fotosCandidatosMap, idx + 1, votosEstaJornada.length)
+      })
+
+      doc.save(`Talonario_Papeletas_Jornada_${jornadaNombre}_${anioActivo}.pdf`)
+    } catch (e: any) {
+      mostrarAlerta('Error de Generación', 'No se pudo generar el talonario: ' + e.message)
+    }
+  }
+
   // Consulta del Padrón y Auditoría
   const abrirModalCertificados = async () => {
     setModalCertificados(true)
@@ -474,7 +588,8 @@ export default function EleccionesRectorPage() {
             nombres,
             cedula,
             grado_curso,
-            paralelo
+            paralelo,
+            jornada
           ),
           elecciones_mesas (
             nombre_mesa
@@ -1012,7 +1127,7 @@ export default function EleccionesRectorPage() {
         </div>
       </div>
 
-      {/* LISTAS CANDIDATAS Y CONTEO EN VIVO (CON VOTOS BLANCOS Y NULOS HABILITADOS EN TIEMPO REAL) */}
+      {/* LISTAS CANDIDATAS Y CONTEO EN VIVO */}
       <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/85 shadow-xs space-y-6">
         <div className="flex justify-between items-center border-b border-slate-100 pb-4">
           <div>
@@ -1030,7 +1145,7 @@ export default function EleccionesRectorPage() {
         {!hayListasCreadas || !votacionIniciada ? (
           <div className="p-10 bg-slate-50 rounded-3xl border border-slate-200 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center mx-auto text-xl font-bold">
-              ℹ️
+              i
             </div>
             <h3 className="text-sm font-bold text-slate-900">El conteo en vivo y las opciones de Votos Blancos/Nulos estarán disponibles próximamente</h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
@@ -1101,7 +1216,7 @@ export default function EleccionesRectorPage() {
               )
             })}
 
-            {/* TARJETA VOTOS BLANCOS EN TIEMPO REAL */}
+            {/* VOTOS BLANCOS */}
             {(() => {
               const vBlanco = resultados['BLANCO'] || 0
               const porcBlanco = totalEmitidos > 0 ? ((vBlanco / totalEmitidos) * 100).toFixed(1) : '0.0'
@@ -1132,7 +1247,7 @@ export default function EleccionesRectorPage() {
               )
             })()}
 
-            {/* TARJETA VOTOS NULOS EN TIEMPO REAL */}
+            {/* VOTOS NULOS */}
             {(() => {
               const vNulo = resultados['NULO'] || 0
               const porcNulo = totalEmitidos > 0 ? ((vNulo / totalEmitidos) * 100).toFixed(1) : '0.0'
@@ -1166,9 +1281,7 @@ export default function EleccionesRectorPage() {
         )}
       </div>
 
-      {/* ========================================================================= */}
-      {/* MODAL DE CONSULTA, CERTIFICADOS Y PAPELETAS DE AUDITORÍA (RECONTEO)       */}
-      {/* ========================================================================= */}
+      {/* MODAL DE AUDITORÍA Y RECONTEO */}
       {modalCertificados && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-5xl w-full p-6 md:p-8 space-y-5 shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
@@ -1182,16 +1295,43 @@ export default function EleccionesRectorPage() {
                 </h2>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              {/* BOTONES DE IMPRESIÓN Y DESCARGA DE TALONARIOS / ACTAS POR JORNADA */}
+              <div className="flex items-center gap-2.5 flex-wrap">
                 <button
                   onClick={imprimirTodasLasPapeletasReconteo}
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer flex items-center gap-2 shadow-xs"
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
                 >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                  </svg>
-                  <span>Imprimir Talonario para Reconteo</span>
+                  Talonario General
                 </button>
+
+                <button
+                  onClick={() => imprimirTalonarioPorJornada('MATUTINA')}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
+                >
+                  Talonario Matutino (1 a 1)
+                </button>
+
+                <button
+                  onClick={() => imprimirTalonarioPorJornada('VESPERTINA')}
+                  className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
+                >
+                  Talonario Vespertino (1 a 1)
+                </button>
+
+                <button
+                  onClick={() => imprimirActaPorJornada('MATUTINA')}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
+                >
+                  Acta Matutina
+                </button>
+
+                <button
+                  onClick={() => imprimirActaPorJornada('VESPERTINA')}
+                  className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
+                >
+                  Acta Vespertina
+                </button>
+
                 <button 
                   onClick={() => setModalCertificados(false)} 
                   className="text-slate-400 font-bold hover:text-slate-600 text-lg cursor-pointer p-1"
@@ -1212,7 +1352,7 @@ export default function EleccionesRectorPage() {
               />
             </div>
 
-            {/* Tabla de Estudiantes con Identificador Único de Papeleta */}
+            {/* Tabla de Estudiantes */}
             <div className="flex-1 overflow-y-auto border border-slate-200 rounded-2xl">
               {cargandoPadronCertificados ? (
                 <div className="p-12 text-center text-xs font-bold text-slate-500">Consultando registros electorales...</div>
