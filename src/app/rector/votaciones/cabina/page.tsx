@@ -164,19 +164,38 @@ export default function CabinaVotacionPage() {
 
   const cargarFiltrosInstitucion = async (institucionId: string, anioLectivo: string) => {
     try {
-      const { data } = await supabase
-        .from('estudiantes')
-        .select('grado_curso, jornada')
-        .eq('institucion_id', institucionId)
-        .eq('estado', 'activo')
-        .eq('anio_lectivo', anioLectivo)
+      let todosLosEsts: any[] = []
+      let pageSize = 1000
+      let page = 0
+      let continuar = true
 
-      if (data) {
-        const cursosUnicos = Array.from(new Set(data.map(d => d?.grado_curso))).filter(Boolean) as string[]
+      while (continuar) {
+        const { data } = await supabase
+          .from('estudiantes')
+          .select('grado_curso, jornada')
+          .eq('institucion_id', institucionId)
+          .eq('estado', 'activo')
+          .eq('anio_lectivo', anioLectivo)
+          .range(page * pageSize, (page + 1) * pageSize - 1)
+
+        if (!data || data.length === 0) {
+          continuar = false
+        } else {
+          todosLosEsts = [...todosLosEsts, ...data]
+          if (data.length < pageSize) {
+            continuar = false
+          } else {
+            page++
+          }
+        }
+      }
+
+      if (todosLosEsts.length > 0) {
+        const cursosUnicos = Array.from(new Set(todosLosEsts.map(d => d?.grado_curso))).filter(Boolean) as string[]
         cursosUnicos.sort()
         setCursosDisponibles(cursosUnicos)
 
-        const jornadasUnicas = Array.from(new Set(data.map(d => d?.jornada))).filter(Boolean) as string[]
+        const jornadasUnicas = Array.from(new Set(todosLosEsts.map(d => d?.jornada))).filter(Boolean) as string[]
         jornadasUnicas.sort()
         setJornadasDisponibles(jornadasUnicas)
       }
@@ -185,7 +204,7 @@ export default function CabinaVotacionPage() {
     }
   }
 
-  // 2. Cargar estudiantes filtrados por jornada, curso, paralelo y estado
+  // 2. Cargar estudiantes filtrados por jornada, curso, paralelo y estado con paginación por lotes
   useEffect(() => {
     if (!mesaAutenticada || mesaAutenticada.elecciones?.estado === 'finalizado') return
     buscarEstudiantesConFiltros()
@@ -195,31 +214,44 @@ export default function CabinaVotacionPage() {
     try {
       const elecId = mesaAutenticada.eleccion_id
 
-      const { data: padronRows, error } = await supabase
-        .from('elecciones_padron')
-        .select(`
-          id,
-          ya_voto,
-          fecha_voto,
-          estudiantes (
-            id,
-            apellidos,
-            nombres,
-            cedula,
-            grado_curso,
-            paralelo,
-            jornada
-          )
-        `)
-        .eq('eleccion_id', elecId)
+      let todosLosPadronRows: any[] = []
+      let pageSize = 1000
+      let page = 0
+      let continuar = true
 
-      if (error) throw error
-      if (!padronRows) {
-        setEstudiantesCoincidentes([])
-        return
+      while (continuar) {
+        const { data: padronRows, error } = await supabase
+          .from('elecciones_padron')
+          .select(`
+            id,
+            ya_voto,
+            fecha_voto,
+            estudiantes (
+              id,
+              apellidos,
+              nombres,
+              cedula,
+              grado_curso,
+              paralelo,
+              jornada
+            )
+          `)
+          .eq('eleccion_id', elecId)
+          .range(page * pageSize, (page + 1) * pageSize - 1)
+
+        if (error || !padronRows || padronRows.length === 0) {
+          continuar = false
+        } else {
+          todosLosPadronRows = [...todosLosPadronRows, ...padronRows]
+          if (padronRows.length < pageSize) {
+            continuar = false
+          } else {
+            page++
+          }
+        }
       }
 
-      let filtrados = padronRows
+      let filtrados = todosLosPadronRows
         .map(p => {
           const estudiante = Array.isArray(p.estudiantes) ? p.estudiantes[0] : p.estudiantes
           return estudiante && estudiante.id

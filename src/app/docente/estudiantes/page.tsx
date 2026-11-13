@@ -113,6 +113,7 @@ export default function GestionEstudiantesPage() {
         .select('*')
         .eq('institucion_id', instId)
         .eq('anio_lectivo', anio)
+        .range(0, 9999)
       asignacionesValidas = allAsigs || []
     } else {
       const { data: asigs } = await supabase
@@ -120,6 +121,7 @@ export default function GestionEstudiantesPage() {
         .select('*')
         .eq('docente_id', uId)
         .eq('anio_lectivo', anio)
+        .range(0, 9999)
       asignacionesValidas = asigs || []
     }
 
@@ -214,17 +216,34 @@ export default function GestionEstudiantesPage() {
     }
   }
 
+  // Carga paginada en lotes de 1000 para superar el límite del servidor de Supabase
   const cargarEstudiantes = async (instId: string, anio: string) => {
-    const { data, error } = await supabase
-      .from('estudiantes')
-      .select('*')
-      .eq('institucion_id', instId)
-      .eq('anio_lectivo', anio)
-      .order('apellidos', { ascending: true })
+    let todosLosEstudiantes: any[] = []
+    let pageSize = 1000
+    let page = 0
+    let continuar = true
 
-    if (!error && data) {
-      setEstudiantes(data)
+    while (continuar) {
+      const { data, error } = await supabase
+        .from('estudiantes')
+        .select('*')
+        .eq('institucion_id', instId)
+        .range(page * pageSize, (page + 1) * pageSize - 1)
+        .order('apellidos', { ascending: true })
+
+      if (error || !data || data.length === 0) {
+        continuar = false
+      } else {
+        todosLosEstudiantes = [...todosLosEstudiantes, ...data]
+        if (data.length < pageSize) {
+          continuar = false
+        } else {
+          page++
+        }
+      }
     }
+
+    setEstudiantes(todosLosEstudiantes)
   }
 
   const esAnioCerrado = anioLectivoVigente ? anosCerrados.includes(anioLectivoVigente) : false
@@ -507,10 +526,11 @@ export default function GestionEstudiantesPage() {
   const paralelosPermitidosFiltro = Array.from(new Set(misAsignaciones.filter(a => (a.jornada || 'MATUTINA') === filtroJornada && (!filtroGrado || a.grado_curso === filtroGrado)).map(a => a.paralelo)))
 
   const estudiantesFiltrados = estudiantes.filter((e) => {
-    const estJornada = e.jornada || 'MATUTINA'
-    const cumpleJornada = estJornada === filtroJornada
-    const cumpleGrado = !filtroGrado || e.grado_curso === filtroGrado
-    const cumpleParalelo = !filtroParalelo || e.paralelo === filtroParalelo
+    const estJornada = (e.jornada || 'MATUTINA').toUpperCase()
+    const cumpleJornada = estJornada === filtroJornada.toUpperCase()
+    const cumpleGrado = !filtroGrado || (e.grado_curso || '').trim() === filtroGrado.trim()
+    const cumpleParalelo = !filtroParalelo || (e.paralelo || 'A').trim().toUpperCase() === filtroParalelo.trim().toUpperCase()
+    
     return cumpleJornada && cumpleGrado && cumpleParalelo
   })
 
@@ -540,8 +560,9 @@ export default function GestionEstudiantesPage() {
           <h1 className="text-xl md:text-2xl font-bold text-slate-900 mt-2 tracking-tight">
             Nómina Institucional de Estudiantes
           </h1>
-          <p className="text-xs text-slate-500 font-semibold mt-0.5">
-            {nombreInstitucion} • <strong className="text-slate-700">{esAutoridad ? 'Rol Directivo' : 'Rol Docente [Carga Asignada]'}</strong>
+          <p className="text-xs text-slate-500 font-semibold mt-0.5 flex items-center gap-1.5 flex-wrap">
+            <span>{nombreInstitucion}</span>
+            <strong className="text-slate-700">{esAutoridad ? 'Rol Directivo' : 'Rol Docente [Carga Asignada]'}</strong>
           </p>
         </div>
 
@@ -578,7 +599,7 @@ export default function GestionEstudiantesPage() {
               onClick={() => setMostrarModalMasivo(true)}
               className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer border border-slate-300 shadow-2xs"
             >
-            Carga Masiva de Lista
+              Carga Masiva de Lista
             </button>
           )}
         </div>

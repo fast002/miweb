@@ -22,7 +22,7 @@ export default function PlanificadorInicialPreparatoria() {
   const LIMITE_DIARIO = 7
 
   const [gradoSeleccionado, setGradoSeleccionado] = useState('1ero Grado EGB')
-  const [ambitoSeleccionado, setAmbitoSeleccionado] = useState('Currículo Integrador por Ámbitos de Aprendizaje')
+  const [ambitoSeleccionado, setAmbitoSeleccionado] = useState('Currículo Integrado Preparatoria')
   const [paraleloSeleccionado, setParaleloSeleccionado] = useState('A')
 
   const ambitosPorGrado: Record<string, string[]> = {
@@ -47,13 +47,13 @@ export default function PlanificadorInicialPreparatoria() {
       'Currículo Integrado Inicial'
     ],
     '1ero Grado EGB': [
-      'Currículo Integrador por Ámbitos de Aprendizaje',
+      'Currículo Integrado Preparatoria',
       'Educación Cultural y Artística (ECA)',
       'Educación Física',
       'Inglés'
     ],
     'Preparatoria': [
-      'Currículo Integrador por Ámbitos de Aprendizaje',
+      'Currículo Integrado Preparatoria',
       'Educación Cultural y Artística (ECA)',
       'Educación Física',
       'Inglés'

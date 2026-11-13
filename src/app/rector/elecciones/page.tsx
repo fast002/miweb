@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 
 interface Candidato {
@@ -196,7 +197,7 @@ export default function EleccionesRectorPage() {
     }
   }
 
-  // Sincronizar padrón descartando estudiantes retirados
+  // Sincronizar padrón mediante paginación por lotes para superar los 1000 estudiantes
   const sincronizarPadron = async () => {
     mostrarConfirmacion(
       'Sincronizar Padrón Electoral',
@@ -206,31 +207,52 @@ export default function EleccionesRectorPage() {
         try {
           setCargando(true)
           
-          const { data: ests, error: errEsts } = await supabase
-            .from('estudiantes')
-            .select('id')
-            .eq('institucion_id', institucionId)
-            .eq('estado', 'activo')
-            .eq('anio_lectivo', anioActivo)
+          let todosLosEsts: any[] = []
+          let pageSize = 1000
+          let page = 0
+          let continuar = true
 
-          if (errEsts) throw errEsts
+          while (continuar) {
+            const { data: ests, error: errEsts } = await supabase
+              .from('estudiantes')
+              .select('id')
+              .eq('institucion_id', institucionId)
+              .eq('estado', 'activo')
+              .eq('anio_lectivo', anioActivo)
+              .range(page * pageSize, (page + 1) * pageSize - 1)
 
-          if (!ests || ests.length === 0) {
+            if (errEsts || !ests || ests.length === 0) {
+              continuar = false
+            } else {
+              todosLosEsts = [...todosLosEsts, ...ests]
+              if (ests.length < pageSize) {
+                continuar = false
+              } else {
+                page++
+              }
+            }
+          }
+
+          if (todosLosEsts.length === 0) {
             mostrarAlerta('Sin Estudiantes', 'No se encontraron estudiantes matriculados en estado activo para este periodo.')
             return
           }
 
-          const rows = ests.map(e => ({
+          const rows = todosLosEsts.map(e => ({
             eleccion_id: eleccion.id,
             estudiante_id: e.id,
             ya_voto: false
           }))
 
-          const { error } = await supabase
-            .from('elecciones_padron')
-            .upsert(rows, { onConflict: 'eleccion_id, estudiante_id' })
+          // Insertar en lotes de 1000 a elecciones_padron para evitar errores de payload de red
+          for (let i = 0; i < rows.length; i += 1000) {
+            const lote = rows.slice(i, i + 1000)
+            const { error } = await supabase
+              .from('elecciones_padron')
+              .upsert(lote, { onConflict: 'eleccion_id, estudiante_id' })
+            if (error) throw error
+          }
 
-          if (error) throw error
           await cargarDatosEleccion(eleccion.id)
           mostrarAlerta('Padrón Actualizado', `Se han sincronizado ${rows.length} estudiantes activos correctamente al padrón electoral (omitiendo retirados).`)
         } catch (e: any) {
@@ -527,7 +549,6 @@ export default function EleccionesRectorPage() {
   // DESCARGAR TALONARIO COMPLETO (VOTOS 1 A 1) FILTRADO POR JORNADA EN UN SOLO PDF
   const imprimirTalonarioPorJornada = async (jornadaNombre: string) => {
     try {
-      // 1. Obtener los tokens/papeletas de los estudiantes de esta jornada
       const tokensJornada = new Set<string>()
       padronVotantes.forEach(item => {
         const est = item.estudiantes
@@ -566,40 +587,58 @@ export default function EleccionesRectorPage() {
     }
   }
 
-  // Consulta del Padrón y Auditoría
+  // Consulta del Padrón y Auditoría con Paginación por lotes para superar 1000 estudiantes
   const abrirModalCertificados = async () => {
     setModalCertificados(true)
     if (!eleccion) return
     setCargandoPadronCertificados(true)
 
     try {
-      const { data, error } = await supabase
-        .from('elecciones_padron')
-        .select(`
-          id,
-          ya_voto,
-          fecha_voto,
-          codigo_certificado,
-          codigo_papeleta,
-          mesa_id,
-          estudiantes (
-            id,
-            apellidos,
-            nombres,
-            cedula,
-            grado_curso,
-            paralelo,
-            jornada
-          ),
-          elecciones_mesas (
-            nombre_mesa
-          )
-        `)
-        .eq('eleccion_id', eleccion.id)
-        .order('ya_voto', { ascending: false })
+      let todosLosPadrons: any[] = []
+      let pageSize = 1000
+      let page = 0
+      let continuar = true
 
-      if (error) throw error
-      setPadronVotantes(data || [])
+      while (continuar) {
+        const { data, error } = await supabase
+          .from('elecciones_padron')
+          .select(`
+            id,
+            ya_voto,
+            fecha_voto,
+            codigo_certificado,
+            codigo_papeleta,
+            mesa_id,
+            estudiantes (
+              id,
+              apellidos,
+              nombres,
+              cedula,
+              grado_curso,
+              paralelo,
+              jornada
+            ),
+            elecciones_mesas (
+              nombre_mesa
+            )
+          `)
+          .eq('eleccion_id', eleccion.id)
+          .range(page * pageSize, (page + 1) * pageSize - 1)
+          .order('ya_voto', { ascending: false })
+
+        if (error || !data || data.length === 0) {
+          continuar = false
+        } else {
+          todosLosPadrons = [...todosLosPadrons, ...data]
+          if (data.length < pageSize) {
+            continuar = false
+          } else {
+            page++
+          }
+        }
+      }
+
+      setPadronVotantes(todosLosPadrons)
     } catch (err: any) {
       mostrarAlerta('Error de Carga', err.message)
     } finally {

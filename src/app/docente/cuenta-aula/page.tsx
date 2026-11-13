@@ -12,12 +12,14 @@ export default function CuentaAulaPage() {
   const [modalColumnaAbierto, setModalColumnaAbierto] = useState(false)
   const [mensaje, setMensaje] = useState<string | null>(null)
   const [guardandoGeneral, setGuardandoGeneral] = useState(false)
+  const [generandoPdf, setGenerandoPdf] = useState(false)
 
   const [gradosDisponibles, setGradosDisponibles] = useState<string[]>([])
   const [grado, setGrado] = useState('')
   const [paralelo, setParalelo] = useState('A')
-  const [jornada, setJornada] = useState('Matutina')
+  const [jornada, setJornada] = useState('MATUTINA')
   const [anioLectivo, setAnioLectivo] = useState('2026-2027')
+  const [institucionNombre, setInstitucionNombre] = useState('Unidad Educativa')
 
   useEffect(() => {
     cargarDatosIniciales()
@@ -29,6 +31,7 @@ export default function CuentaAulaPage() {
       const { data: insts } = await supabase.from('instituciones').select('*').limit(1)
       if (insts && insts[0]) {
         setAnioLectivo(insts[0].anio_lectivo_activo || '2026-2027')
+        setInstitucionNombre(insts[0].nombre_institucion || 'Unidad Educativa')
       }
 
       const { data: estsData } = await supabase
@@ -43,10 +46,9 @@ export default function CuentaAulaPage() {
           setGrado(uniqueGrados[0])
         }
 
-        // Si existen jornadas registradas en los estudiantes, adaptar por defecto
         const primerEstConJornada = estsData.find(e => e.jornada)
         if (primerEstConJornada?.jornada) {
-          setJornada(primerEstConJornada.jornada)
+          setJornada(primerEstConJornada.jornada.toUpperCase())
         }
       }
     } catch (err) {
@@ -73,7 +75,7 @@ export default function CuentaAulaPage() {
         .eq('estado', 'activo')
 
       if (jornada) {
-        query = query.eq('jornada', jornada)
+        query = query.ilike('jornada', jornada)
       }
 
       const { data: ests, error } = await query.order('apellidos', { ascending: true })
@@ -179,6 +181,85 @@ export default function CuentaAulaPage() {
       .toFixed(2)
   }
 
+  // DESCARGAR REPORTE EN PDF
+  const handleDescargarPDF = async () => {
+    if (estudiantes.length === 0) {
+      alert('No hay estudiantes para exportar.')
+      return
+    }
+
+    setGenerandoPdf(true)
+    try {
+      const { jsPDF } = await import('jspdf')
+      const autoTable = (await import('jspdf-autotable')).default
+
+      const doc = new jsPDF('l', 'mm', 'a4') // Horizontal para que quepan bien las columnas
+
+      // Encabezado institucional
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(12)
+      doc.text(institucionNombre.toUpperCase(), 148.5, 12, { align: 'center' })
+
+      doc.setFontSize(10)
+      doc.text('REPORTE FINANCIERO - CUENTA AULA', 148.5, 18, { align: 'center' })
+
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8.5)
+      doc.text(`Curso: ${grado} "${paralelo}" | Jornada: ${jornada} | Año Lectivo: ${anioLectivo}`, 14, 24)
+      doc.text(`Total Estudiantes: ${estudiantes.length}`, 283, 24, { align: 'right' })
+
+      // Definir columnas de la tabla PDF
+      const headColumns = ['N°', 'Apellidos y Nombres', ...columnasExtras, 'Total ($)']
+      
+      const bodyRows = estudiantes.map((est, idx) => {
+        const fila: any[] = [
+          idx + 1,
+          `${est.apellidos} ${est.nombres}`
+        ]
+        columnasExtras.forEach(col => {
+          const monto = getMonto(est.id, col)
+          fila.push(monto !== '' ? `$${Number(monto).toFixed(2)}` : '$0.00')
+        })
+        fila.push(`$${calcularTotalEstudiante(est.id)}`)
+        return fila
+      })
+
+      // Fila de Totales por Rubro
+      const filaTotales: any[] = [
+        { content: 'TOTAL RECAUDADO', colSpan: 2, styles: { fontStyle: 'bold', halign: 'right' } }
+      ]
+      let granTotal = 0
+      columnasExtras.forEach(col => {
+        const totCol = parseFloat(calcularTotalConcepto(col))
+        granTotal += totCol
+        filaTotales.push({ content: `$${totCol.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'center' } })
+      })
+      filaTotales.push({ content: `$${granTotal.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'center' } })
+
+      bodyRows.push(filaTotales)
+
+      autoTable(doc, {
+        startY: 28,
+        theme: 'grid',
+        head: [headColumns],
+        body: bodyRows,
+        headStyles: { fillColor: [75, 76, 153], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
+        styles: { fontSize: 7.5, cellPadding: 2.5, textColor: [0, 0, 0], lineColor: [0, 0, 0], lineWidth: 0.2 },
+        columnStyles: {
+          0: { cellWidth: 10, halign: 'center' },
+          1: { cellWidth: 65 }
+        }
+      })
+
+      doc.save(`Cuenta_Aula_${grado}_${paralelo}_${jornada}.pdf`)
+    } catch (e) {
+      console.error(e)
+      alert('Error al generar el PDF.')
+    } finally {
+      setGenerandoPdf(false)
+    }
+  }
+
   if (cargando) {
     return (
       <div className="flex h-full min-h-[60vh] items-center justify-center font-sans selection:bg-[#4b4c99] selection:text-white">
@@ -216,6 +297,14 @@ export default function CuentaAulaPage() {
             className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition shadow-2xs cursor-pointer border border-slate-300"
           >
             + Crear Columna de Pago
+          </button>
+
+          <button
+            onClick={handleDescargarPDF}
+            disabled={generandoPdf || estudiantes.length === 0}
+            className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50"
+          >
+            {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
           </button>
           
           <button
@@ -266,9 +355,9 @@ export default function CuentaAulaPage() {
             onChange={(e) => setJornada(e.target.value)} 
             className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
           >
-            <option value="Matutina" className="text-slate-900 font-bold bg-white">Matutina</option>
-            <option value="Vespertina" className="text-slate-900 font-bold bg-white">Vespertina</option>
-            <option value="Nocturna" className="text-slate-900 font-bold bg-white">Nocturna</option>
+            <option value="MATUTINA" className="text-slate-900 font-bold bg-white">Matutina</option>
+            <option value="VESPERTINA" className="text-slate-900 font-bold bg-white">Vespertina</option>
+            <option value="NOCTURNA" className="text-slate-900 font-bold bg-white">Nocturna</option>
           </select>
         </div>
 

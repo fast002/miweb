@@ -132,7 +132,7 @@ export default function GestionEstudiantesRectorPage() {
       setParaleloForm('A')
     }
 
-    await cargarEstudiantesGlobales(instId, anio)
+    await cargarEstudiantesGlobales(instId)
   }
 
   const handleCambiarPeriodo = async (nuevoAnio: string) => {
@@ -189,17 +189,35 @@ export default function GestionEstudiantesRectorPage() {
     }
   }
 
-  const cargarEstudiantesGlobales = async (instId: string, anio: string) => {
-    const { data } = await supabase
-      .from('estudiantes')
-      .select('*')
-      .eq('institucion_id', instId)
-      .eq('anio_lectivo', anio)
-      .order('apellidos', { ascending: true })
+  const cargarEstudiantesGlobales = async (instId: string) => {
+    let todosLosEstudiantes: any[] = []
+    let pageSize = 1000
+    let page = 0
+    let continuar = true
 
-    if (data) {
-      setEstudiantes(data)
+    // Bucle paginado por lotes de 1000 en 1000 para superar el límite del servidor de Supabase
+    while (continuar) {
+      const { data, error } = await supabase
+        .from('estudiantes')
+        .select('*')
+        .eq('institucion_id', instId)
+        .range(page * pageSize, (page + 1) * pageSize - 1)
+        .order('apellidos', { ascending: true })
+
+      if (error || !data || data.length === 0) {
+        continuar = false
+      } else {
+        todosLosEstudiantes = [...todosLosEstudiantes, ...data]
+        if (data.length < pageSize) {
+          // Si el lote trajo menos de 1000, significa que ya llegamos al final de la tabla
+          continuar = false
+        } else {
+          page++
+        }
+      }
     }
+
+    setEstudiantes(todosLosEstudiantes)
   }
 
   const esAnioCerrado = anioLectivoVigente ? anosCerrados.includes(anioLectivoVigente) : false
@@ -231,7 +249,7 @@ export default function GestionEstudiantesRectorPage() {
       setCedula('')
       setApellidos('')
       setNombres('')
-      await cargarEstudiantesGlobales(institucionId, anioLectivoVigente)
+      await cargarEstudiantesGlobales(institucionId)
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: 'Error al registrar: ' + err.message })
     } finally {
@@ -268,7 +286,7 @@ export default function GestionEstudiantesRectorPage() {
       setMensaje({ tipo: 'exito', texto: `Se importaron ${nuevosEstudiantes.length} estudiantes correctamente al curso ${gradoForm} "${paraleloForm}".` })
       setTextoMasivo('')
       setMostrarModalMasivo(false)
-      await cargarEstudiantesGlobales(institucionId, anioLectivoVigente)
+      await cargarEstudiantesGlobales(institucionId)
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: 'Error en carga masiva: ' + err.message })
     } finally {
@@ -314,7 +332,7 @@ export default function GestionEstudiantesRectorPage() {
       setMensaje({ tipo: 'exito', texto: 'Datos del estudiante actualizados correctamente.' })
       setMostrarModalEditar(false)
       setEstudianteEditandoId(null)
-      await cargarEstudiantesGlobales(institucionId, anioLectivoVigente)
+      await cargarEstudiantesGlobales(institucionId)
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: 'Error al actualizar: ' + err.message })
     } finally {
@@ -410,8 +428,9 @@ export default function GestionEstudiantesRectorPage() {
           <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
             Gestión Directiva de Estudiantes
           </h1>
-          <p className="text-xs text-slate-500 font-semibold mt-0.5">
-            {nombreInstitucion} • <strong className="text-slate-700">Rol Directivo</strong>
+          <p className="text-xs text-slate-500 font-semibold mt-0.5 flex items-center gap-1.5 flex-wrap">
+            <span>{nombreInstitucion}</span>
+            <strong className="text-slate-700">Rol Directivo</strong>
           </p>
         </div>
 
@@ -515,7 +534,7 @@ export default function GestionEstudiantesRectorPage() {
                 <label className="block text-slate-700 font-bold uppercase mb-1.5">Jornada</label>
                 <select
                   value={jornadaForm}
-                  onChange={(e) => handleJornadaFormChange(e.target.value)}
+                  onChange={(e) => setJornadaForm(e.target.value)}
                   className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
                 >
                   {jornadasUnicas.map((j) => (
@@ -529,7 +548,7 @@ export default function GestionEstudiantesRectorPage() {
                   <label className="block text-slate-700 font-bold uppercase mb-1.5">Grado / Curso</label>
                   <select
                     value={gradoForm}
-                    onChange={(e) => handleGradoFormChange(e.target.value)}
+                    onChange={(e) => setGradoForm(e.target.value)}
                     className="w-full p-3 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
                   >
                     {gradosDisponiblesCatalogo.map((g) => (
@@ -573,7 +592,7 @@ export default function GestionEstudiantesRectorPage() {
               <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5">Filtrar Jornada:</label>
               <select
                 value={filtroJornada}
-                onChange={(e) => handleFiltroJornadaChange(e.target.value)}
+                onChange={(e) => setFiltroJornada(e.target.value)}
                 className="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] focus:ring-1 focus:ring-[#4b4c99] shadow-2xs"
               >
                 {jornadasUnicas.map((j) => (
