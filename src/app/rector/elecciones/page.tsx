@@ -58,12 +58,13 @@ export default function EleccionesRectorPage() {
   const [modalMesa, setModalMesa] = useState(false)
   const [nombreMesa, setNombreMesa] = useState('Mesa 01 - Laboratorio')
 
-  // Modal Padrón y Auditoría
+  // Modal Padrón, Auditoría y Reportes por Aula (Jornada, Grado y Paralelo)
   const [modalCertificados, setModalCertificados] = useState(false)
   const [busquedaCertificado, setBusquedaCertificado] = useState('')
   const [cargandoPadronCertificados, setCargandoPadronCertificados] = useState(false)
   const [padronVotantes, setPadronVotantes] = useState<any[]>([])
   const [votosAuditoria, setVotosAuditoria] = useState<any[]>([])
+  const [aulaReporteSeleccionada, setAulaReporteSeleccionada] = useState('')
 
   const mostrarAlerta = (titulo: string, mensaje: string) => {
     setModalAviso({
@@ -244,7 +245,6 @@ export default function EleccionesRectorPage() {
             ya_voto: false
           }))
 
-          // Insertar en lotes de 1000 a elecciones_padron para evitar errores de payload de red
           for (let i = 0; i < rows.length; i += 1000) {
             const lote = rows.slice(i, i + 1000)
             const { error } = await supabase
@@ -543,6 +543,90 @@ export default function EleccionesRectorPage() {
       doc.save(`Acta_Resultados_Jornada_${jornadaNombre}_${anioActivo}.pdf`)
     } catch (e: any) {
       mostrarAlerta('Error al Generar Acta', e.message)
+    }
+  }
+
+  // DESCARGAR ACTA DE ESCRUTINIO POR AULA (INCLUYE LISTAS, BLANCOS Y NULOS POR JORNADA, GRADO Y PARALELO)
+  const descargarActaAulaPDF = async (combinacion: string) => {
+    try {
+      if (!combinacion.includes('|')) return
+      const [jornadaSel, gradoCurso, paralelo] = combinacion.split('|')
+
+      const { jsPDF } = await import('jspdf')
+      const autoTable = (await import('jspdf-autotable')).default
+      const doc = new jsPDF('p', 'mm', 'a4')
+
+      // Filtrar votos válidos y emitidos en esta aula específica (Jornada + Grado + Paralelo)
+      const votosAula = padronVotantes.filter(item => {
+        const est = item.estudiantes
+        if (!est) return false
+        const estJornada = (est.jornada || 'MATUTINA').trim().toUpperCase()
+        const coincideJornada = estJornada === jornadaSel.trim().toUpperCase()
+        const coincideGrado = (est.grado_curso || '').trim().toUpperCase() === gradoCurso.trim().toUpperCase()
+        const coincideParalelo = (est.paralelo || 'A').trim().toUpperCase() === paralelo.trim().toUpperCase()
+        return coincideJornada && coincideGrado && coincideParalelo && item.ya_voto && item.codigo_papeleta
+      })
+
+      // Contabilizar votos por cada lista, blancos y nulos en esta aula
+      const conteoAula: { [key: string]: number } = { BLANCO: 0, NULO: 0 }
+      listas.forEach(l => { conteoAula[l.id] = 0 })
+
+      votosAula.forEach(item => {
+        const votoUrna = votosAuditoria.find(v => v.codigo_papeleta === item.codigo_papeleta)
+        if (votoUrna && conteoAula[votoUrna.opcion_voto] !== undefined) {
+          conteoAula[votoUrna.opcion_voto]++
+        }
+      })
+
+      const totalVotosAula = Object.values(conteoAula).reduce((a, b) => a + b, 0)
+
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(13)
+      doc.text(`ACTA DE ESCRUTINIO - ${jornadaSel.toUpperCase()} | ${gradoCurso.toUpperCase()} "${paralelo.toUpperCase()}"`, 105, 16, { align: 'center' })
+      doc.setFontSize(9)
+      doc.setFont('helvetica', 'normal')
+      doc.text(`${nombreInstitucion} • Periodo: ${anioActivo}`, 105, 22, { align: 'center' })
+
+      const filas = listas.map(l => {
+        const votosLista = conteoAula[l.id] || 0
+        const porcLista = totalVotosAula > 0 ? ((votosLista / totalVotosAula) * 100).toFixed(2) : '0.00'
+        return [l.numero_lista, l.nombre_lista, l.candidato_presidente, String(votosLista), `${porcLista}%`]
+      })
+
+      // Agregar Votos Blancos
+      const votosBlanco = conteoAula['BLANCO'] || 0
+      const porcBlanco = totalVotosAula > 0 ? ((votosBlanco / totalVotosAula) * 100).toFixed(2) : '0.00'
+      filas.push(['-', 'VOTOS BLANCOS', 'N/A', String(votosBlanco), `${porcBlanco}%`])
+
+      // Agregar Votos Nulos
+      const votosNulo = conteoAula['NULO'] || 0
+      const porcNulo = totalVotosAula > 0 ? ((votosNulo / totalVotosAula) * 100).toFixed(2) : '0.00'
+      filas.push(['-', 'VOTOS NULOS', 'N/A', String(votosNulo), `${porcNulo}%`])
+
+      autoTable(doc, {
+        startY: 28,
+        theme: 'grid',
+        head: [['Lista', 'Nombre de la Lista', 'Candidato Presidencial', 'Votos Obtenidos', 'Porcentaje']],
+        body: filas,
+        headStyles: { fillColor: [75, 76, 153], fontSize: 8, halign: 'center' },
+        styles: { fontSize: 8, cellPadding: 3, halign: 'center' },
+        columnStyles: { 1: { halign: 'left' }, 2: { halign: 'left' } }
+      })
+
+      const finalY = (doc as any).lastAutoTable.finalY + 16
+      doc.setFontSize(8)
+      doc.setFont('helvetica', 'bold')
+      doc.text(`Total de Sufragantes en esta Aula: ${totalVotosAula} (Incluye Listas, Blancos y Nulos)`, 14, finalY)
+
+      doc.line(30, finalY + 30, 80, finalY + 30)
+      doc.text('Delegado(a) de Mesa / Aula', 55, finalY + 34, { align: 'center' })
+
+      doc.line(130, finalY + 30, 180, finalY + 30)
+      doc.text('Tribunal Electoral', 155, finalY + 34, { align: 'center' })
+
+      doc.save(`Acta_Escrutinio_${jornadaSel}_${gradoCurso.replace(/\s+/g, '_')}_Paralelo_${paralelo}_${anioActivo}.pdf`)
+    } catch (e: any) {
+      mostrarAlerta('Error de Generación', e.message)
     }
   }
 
@@ -1323,7 +1407,7 @@ export default function EleccionesRectorPage() {
       {/* MODAL DE AUDITORÍA Y RECONTEO */}
       {modalCertificados && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-5xl w-full p-6 md:p-8 space-y-5 shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+          <div className="bg-white rounded-3xl max-w-6xl w-full p-6 md:p-8 space-y-5 shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
             <div className="flex justify-between items-start md:items-center border-b border-slate-100 pb-4 flex-col md:flex-row gap-3">
               <div>
                 <span className="text-[10px] font-extrabold px-3 py-1 rounded-xl bg-indigo-50 text-indigo-700 uppercase tracking-wider">
@@ -1334,8 +1418,42 @@ export default function EleccionesRectorPage() {
                 </h2>
               </div>
 
-              {/* BOTONES DE IMPRESIÓN Y DESCARGA DE TALONARIOS / ACTAS POR JORNADA */}
+              {/* ACCIONES DE REPORTES, TALONARIOS Y ACTAS POR AULA Y JORNADA */}
               <div className="flex items-center gap-2.5 flex-wrap">
+                {/* SELECTOR Y BOTÓN DE DESCARGA DE ACTA DE ESCRUTINIO POR AULA (JORNADA + GRADO + PARALELO) */}
+                <div className="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded-2xl border border-slate-200">
+                  <select
+                    value={aulaReporteSeleccionada}
+                    onChange={e => setAulaReporteSeleccionada(e.target.value)}
+                    className="p-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold outline-none text-slate-800"
+                  >
+                    <option value="">-- Seleccionar Jornada, Grado y Paralelo --</option>
+                    {Array.from(new Set(padronVotantes.map(p => {
+                      const est = p.estudiantes
+                      if (!est) return ''
+                      const j = (est.jornada || 'MATUTINA').trim().toUpperCase()
+                      const g = (est.grado_curso || '').trim()
+                      const par = (est.paralelo || 'A').trim().toUpperCase()
+                      return `${j}|${g}|${par}`
+                    }))).filter(Boolean).sort().map(comb => {
+                      const [j, g, p] = comb.split('|')
+                      return <option key={comb} value={comb}>{j} - {g} - "{p}"</option>
+                    })}
+                  </select>
+                  <button
+                    onClick={() => {
+                      if (!aulaReporteSeleccionada) {
+                        mostrarAlerta('Seleccione un Aula', 'Por favor seleccione la jornada, grado y paralelo para descargar el acta de escrutinio.')
+                        return
+                      }
+                      descargarActaAulaPDF(aulaReporteSeleccionada)
+                    }}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs"
+                  >
+                    📥 Acta por Aula (Listas, Blancos y Nulos)
+                  </button>
+                </div>
+
                 <button
                   onClick={imprimirTodasLasPapeletasReconteo}
                   className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
@@ -1347,14 +1465,7 @@ export default function EleccionesRectorPage() {
                   onClick={() => imprimirTalonarioPorJornada('MATUTINA')}
                   className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
                 >
-                  Talonario Matutino (1 a 1)
-                </button>
-
-                <button
-                  onClick={() => imprimirTalonarioPorJornada('VESPERTINA')}
-                  className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
-                >
-                  Talonario Vespertino (1 a 1)
+                  Talonario Matutino
                 </button>
 
                 <button
@@ -1362,13 +1473,6 @@ export default function EleccionesRectorPage() {
                   className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
                 >
                   Acta Matutina
-                </button>
-
-                <button
-                  onClick={() => imprimirActaPorJornada('VESPERTINA')}
-                  className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-xs"
-                >
-                  Acta Vespertina
                 </button>
 
                 <button 

@@ -1,9 +1,27 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+
+const CUENTAS_BANCARIAS = [
+  { banco: 'Cooperativa JEP', tipo: 'Ahorros', numero: '406161358000' },
+  { banco: 'Banco Austro', tipo: 'Ahorros', numero: '3000910057' },
+  { banco: 'CB Cooperativa', tipo: 'Ahorros', numero: '020101041676' },
+  { banco: 'Jardín Azuayo', tipo: 'Ahorros', numero: '2888410' },
+  { banco: 'Banco Pichincha', tipo: 'Ahorros', numero: '2202202117' },
+  { banco: 'Ban Guayaquil', tipo: 'Ahorros', numero: '0026627384' },
+  { banco: 'Produbanco', tipo: 'Ahorros', numero: '20059569563' },
+]
+
+const PASOS_GENERACION_IA = [
+  { hasta: 22, texto: 'Leyendo saberes e indicadores del trimestre…' },
+  { hasta: 45, texto: 'Recortando saberes al número de semanas…' },
+  { hasta: 68, texto: 'Redactando la situación de aprendizaje…' },
+  { hasta: 88, texto: 'Armando inicio, desarrollo y cierre…' },
+  { hasta: 96, texto: 'Ajustando recursos y evaluación…' },
+]
 
 export default function PlanificadorPilotoNuevoPage() {
   const router = useRouter()
@@ -12,14 +30,25 @@ export default function PlanificadorPilotoNuevoPage() {
 
   const [docente, setDocente] = useState<any>(null)
   const [institucion, setInstitucion] = useState<any>(null)
-  
-  const [gradosPermitidos, setGradosPermitidos] = useState<string[]>([])
-  const [asignaturasPermitidas, setAsignaturasPermitidas] = useState<string[]>([])
-  const [sinAsignacion, setSinAsignacion] = useState(false)
 
-  // Control de cupo diario (Máximo 5 por día)
+  // Cuotas: 10 diarias y 60 mensuales + créditos extra comprados
+  const LIMITE_DIARIO = 10
+  const LIMITE_MENSUAL_BASE = 60
+  const PRECIO_CREDITO = 0.15
+
   const [planificacionesHoy, setPlanificacionesHoy] = useState(0)
-  const LIMITE_DIARIO = 7
+  const [planificacionesMes, setPlanificacionesMes] = useState(0)
+  const [creditosExtraMes, setCreditosExtraMes] = useState(0)
+
+  // Estados Modal Compra de Créditos
+  const [mostrarModalCompra, setMostrarModalCompra] = useState(false)
+  const [cantidadCompra, setCantidadCompra] = useState(20)
+  const [metodoPagoCompra, setMetodoPagoCompra] = useState<'TRANSFERENCIA' | 'DEUNA_QR'>('TRANSFERENCIA')
+  const [referenciaCompra, setReferenciaCompra] = useState('')
+  const [archivoComprobante, setArchivoComprobante] = useState<File | null>(null)
+  const [enviandoCompra, setEnviandoCompra] = useState(false)
+  const [mensajeCompra, setMensajeCompra] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
+  const [cuentaCopiada, setCuentaCopiada] = useState('')
 
   const añosPorSubnivel: Record<string, string[]> = {
     'Básica Elemental': ['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'],
@@ -29,21 +58,13 @@ export default function PlanificadorPilotoNuevoPage() {
     'Educación Inicial': ['Inicial 3-4 años', 'Inicial 4-5 años']
   }
 
-  const subnivelesDisponibles = gradosPermitidos.length > 0
-    ? Object.keys(añosPorSubnivel).filter(sub => 
-        añosPorSubnivel[sub].some(grado => gradosPermitidos.includes(grado))
-      )
-    : Object.keys(añosPorSubnivel)
+  const subnivelesDisponibles = Object.keys(añosPorSubnivel)
 
-  const [subnivel, setSubnivel] = useState('')
-  
-  const gradosDelSubnivel = subnivel ? (añosPorSubnivel[subnivel] || []) : []
-  const gradosVisibles = gradosPermitidos.length > 0
-    ? gradosDelSubnivel.filter(g => gradosPermitidos.includes(g))
-    : gradosDelSubnivel
+  const [subnivel, setSubnivel] = useState('Básica Media')
+  const gradosVisibles = añosPorSubnivel[subnivel] || []
 
-  const [gradoSeleccionado, setGradoSeleccionado] = useState('')
-  const [materiaSeleccionada, setMateriaSeleccionada] = useState('')
+  const [gradoSeleccionado, setGradoSeleccionado] = useState('5to Grado EGB')
+  const [materiaSeleccionada, setMateriaSeleccionada] = useState('Matemática')
   const [paraleloSeleccionado, setParaleloSeleccionado] = useState('A')
 
   const [registrosCurriculares, setRegistrosCurriculares] = useState<any[]>([])
@@ -98,22 +119,58 @@ export default function PlanificadorPilotoNuevoPage() {
     'Filosofía', 'Emprendimiento y Gestión',
   ]
 
-  const materiasVisibles = asignaturasPermitidas.length > 0
-    ? materiasDisponibles.filter(m => asignaturasPermitidas.includes(m))
-    : materiasDisponibles
-
+  // Estado de carga con progreso del 0 al 100 %
   const [generandoIA, setGenerandoIA] = useState(false)
-  const [mensajeEstadoIA, setMensajeEstadoIA] = useState('')
+  const [progresoIA, setProgresoIA] = useState(0)
+  const [mensajeEstadoIA, setMensajeEstadoIA] = useState(PASOS_GENERACION_IA[0].texto)
+  const intervaloProgresoRef = useRef<NodeJS.Timeout | null>(null)
+
+  const iniciarProgresoVisual = () => {
+    setProgresoIA(2)
+    setMensajeEstadoIA(PASOS_GENERACION_IA[0].texto)
+
+    if (intervaloProgresoRef.current) clearInterval(intervaloProgresoRef.current)
+
+    intervaloProgresoRef.current = setInterval(() => {
+      setProgresoIA((prev) => {
+        if (prev >= 96) return 96
+        const incremento = prev < 45 ? 2 : prev < 75 ? 1.5 : 0.8
+        const siguiente = Math.min(96, Number((prev + incremento).toFixed(1)))
+
+        const pasoActual =
+          PASOS_GENERACION_IA.find((p) => siguiente <= p.hasta) ||
+          PASOS_GENERACION_IA[PASOS_GENERACION_IA.length - 1]
+        setMensajeEstadoIA(pasoActual.texto)
+
+        return siguiente
+      })
+    }, 650)
+  }
+
+  const detenerProgresoVisual = (exito: boolean) => {
+    if (intervaloProgresoRef.current) {
+      clearInterval(intervaloProgresoRef.current)
+      intervaloProgresoRef.current = null
+    }
+    if (exito) {
+      setMensajeEstadoIA('Ajustando recursos y evaluación…')
+      setProgresoIA(100)
+    } else {
+      setProgresoIA(0)
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (intervaloProgresoRef.current) clearInterval(intervaloProgresoRef.current)
+    }
+  }, [])
 
   const handleSubnivelChange = (nuevoSubnivel: string) => {
     setSubnivel(nuevoSubnivel)
     const aniosDelSub = añosPorSubnivel[nuevoSubnivel] || []
-    const permitidosEnSub = gradosPermitidos.length > 0 
-      ? aniosDelSub.filter(g => gradosPermitidos.includes(g))
-      : aniosDelSub
-    
-    if (permitidosEnSub.length > 0) {
-      setGradoSeleccionado(permitidosEnSub[0])
+    if (aniosDelSub.length > 0) {
+      setGradoSeleccionado(aniosDelSub[0])
     }
   }
 
@@ -127,35 +184,50 @@ export default function PlanificadorPilotoNuevoPage() {
     }
   }, [materiaSeleccionada, gradoSeleccionado])
 
-  // Función para contar planificaciones exitosas creadas hoy
-  const consultarConteoDiario = async (userId: string) => {
+  const consultarCuotasConsumo = async (userId: string) => {
     try {
-      const hoy = new Date()
-      hoy.setHours(0, 0, 0, 0)
-      const inicioDiaISO = hoy.toISOString()
+      const ahora = new Date()
+      const inicioDia = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 0, 0, 0).toISOString()
+      const inicioMes = new Date(ahora.getFullYear(), ahora.getMonth(), 1, 0, 0, 0).toISOString()
 
-      const { count, error } = await supabase
-        .from('planificaciones_microcurriculares')
-        .select('*', { count: 'exact', head: true })
-        .eq('docente_id', userId)
-        .gte('created_at', inicioDiaISO)
+      const [{ count: countDia }, { count: countMes }, { data: docData }] = await Promise.all([
+        supabase
+          .from('planificaciones_microcurriculares')
+          .select('*', { count: 'exact', head: true })
+          .eq('docente_id', userId)
+          .gte('created_at', inicioDia),
+        supabase
+          .from('planificaciones_microcurriculares')
+          .select('*', { count: 'exact', head: true })
+          .eq('docente_id', userId)
+          .gte('created_at', inicioMes),
+        supabase
+          .from('docentes')
+          .select('creditos_extra_mes')
+          .eq('id', userId)
+          .maybeSingle(),
+      ])
 
-      if (!error && count !== null) {
-        setPlanificacionesHoy(count)
-        return count
-      }
+      const dia = countDia ?? 0
+      const mes = countMes ?? 0
+      const extra = Number(docData?.creditos_extra_mes || 0)
+
+      setPlanificacionesHoy(dia)
+      setPlanificacionesMes(mes)
+      setCreditosExtraMes(extra)
+
+      return { dia, mes, extra }
     } catch (e) {
-      console.error('Error al consultar cupo diario:', e)
+      console.error('Error al consultar cuotas:', e)
+      return { dia: 0, mes: 0, extra: 0 }
     }
-    return 0
   }
 
   const cargarDatosDocente = async () => {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return
 
-    // Consultar conteo de planificaciones de hoy
-    await consultarConteoDiario(user.id)
+    await consultarCuotasConsumo(user.id)
 
     const { data: doc } = await supabase
       .from('docentes')
@@ -166,34 +238,7 @@ export default function PlanificadorPilotoNuevoPage() {
     if (doc) {
       setDocente(doc)
       setInstitucion(doc.institutions || doc.instituciones)
-
-      const gradosAutorizados: string[] = doc.grados_asignados || []
-      const asignaturasAutorizadas: string[] = doc.asignaturas_asignadas || []
-
-      setGradosPermitidos(gradosAutorizados)
-      setAsignaturasPermitidas(asignaturasAutorizadas)
-
-      if (gradosAutorizados.length === 0 || asignaturasAutorizadas.length === 0) {
-        setSinAsignacion(true)
-        return
-      }
-
-      if (gradosAutorizados.length > 0) {
-        const subnivelesValidos = Object.keys(añosPorSubnivel).filter(sub => 
-          añosPorSubnivel[sub].some(g => gradosAutorizados.includes(g))
-        )
-        if (subnivelesValidos.length > 0) {
-          const primerSub = subnivelesValidos[0]
-          setSubnivel(primerSub)
-          const gradosDelSub = añosPorSubnivel[primerSub].filter(g => gradosAutorizados.includes(g))
-          if (gradosDelSub.length > 0) setGradoSeleccionado(gradosDelSub[0])
-        }
-      }
-
-      if (asignaturasAutorizadas.length > 0) {
-        const permitidasValidas = materiasDisponibles.filter(m => asignaturasAutorizadas.includes(m))
-        if (permitidasValidas.length > 0) setMateriaSeleccionada(permitidasValidas[0])
-      }
+      setCreditosExtraMes(Number(doc.creditos_extra_mes || 0))
     }
   }
 
@@ -322,13 +367,78 @@ export default function PlanificadorPilotoNuevoPage() {
     })
   }
 
-  const generarYGuardarPlanificacion = async () => {
-    if (gradosPermitidos.length > 0 && !gradosPermitidos.includes(gradoSeleccionado)) {
-      alert('Acceso denegado: El Superadministrador no te ha asignado este grado en tu carga horaria.')
-      return
+  const handleEnviarCompraCreditos = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setMensajeCompra(null)
+    setEnviandoCompra(true)
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('Sesión no válida. Vuelve a iniciar sesión.')
+
+      if (!archivoComprobante) {
+        throw new Error('Debes adjuntar la imagen o captura del comprobante de pago.')
+      }
+
+      if (!archivoComprobante.type.startsWith('image/')) {
+        throw new Error('El comprobante debe ser una imagen válida (PNG, JPG o WEBP).')
+      }
+
+      if (archivoComprobante.size > 6 * 1024 * 1024) {
+        throw new Error('La imagen del comprobante no debe superar los 6 MB.')
+      }
+
+      const refLimpia = referenciaCompra.replace(/[^a-zA-Z0-9\-_]/g, '').trim()
+      if (refLimpia.length < 4) {
+        throw new Error('Ingresa el número completo de comprobante o referencia.')
+      }
+
+      const ext = archivoComprobante.name.split('.').pop()?.toLowerCase() || 'png'
+      const nombreArchivo = `creditos-${session.user.id}-${Date.now()}.${ext}`
+
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from('comprobantes')
+        .upload(nombreArchivo, archivoComprobante, { upsert: false })
+
+      if (uploadError) {
+        throw new Error(`No se pudo subir el comprobante: ${uploadError.message}`)
+      }
+
+      const { data: urlData } = supabase.storage
+        .from('comprobantes')
+        .getPublicUrl(uploadData.path)
+
+      const res = await fetch('/api/creditos', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          cantidadCreditos: cantidadCompra,
+          metodoPago: metodoPagoCompra,
+          referenciaPago: refLimpia,
+          comprobanteUrl: urlData.publicUrl,
+        }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Error al registrar la compra.')
+
+      setMensajeCompra({ tipo: 'exito', texto: data.mensaje })
+      setReferenciaCompra('')
+      setArchivoComprobante(null)
+    } catch (err: any) {
+      setMensajeCompra({ tipo: 'error', texto: err.message })
+    } finally {
+      setEnviandoCompra(false)
     }
-    if (asignaturasPermitidas.length > 0 && !asignaturasPermitidas.includes(materiaSeleccionada)) {
-      alert('Acceso denegado: El Superadministrador no te ha asignado esta asignatura en tu carga horaria.')
+  }
+
+  const generarYGuardarPlanificacion = async () => {
+    const tieneCompetencia = bloquesCompetencias.some((b) => Boolean(b.competencia && b.competencia.trim()))
+    if (!tieneCompetencia) {
+      alert('Por favor selecciona al menos una competencia específica antes de generar la planificación.')
       return
     }
 
@@ -338,22 +448,27 @@ export default function PlanificadorPilotoNuevoPage() {
       return
     }
 
-    // 1. Verificación previa de cupo en base de datos
-    const totalHoy = await consultarConteoDiario(user.id)
-    if (totalHoy >= LIMITE_DIARIO) {
-      alert(`Has alcanzado el límite máximo diario (${LIMITE_DIARIO} planificaciones por día).\n\nPodrás generar nuevas planificaciones a partir de mañana.`)
+    const { dia, mes, extra } = await consultarCuotasConsumo(user.id)
+    const limiteMensualTotal = LIMITE_MENSUAL_BASE + extra
+
+    if (dia >= LIMITE_DIARIO) {
+      alert(`Has alcanzado el límite diario de ${LIMITE_DIARIO} planificaciones por día. Podrás generar más mañana.`)
+      return
+    }
+
+    if (mes >= limiteMensualTotal) {
+      setMostrarModalCompra(true)
       return
     }
 
     if (generandoIA) return
     setGenerandoIA(true)
+    iniciarProgresoVisual()
 
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 240000)
 
     try {
-      setMensajeEstadoIA('Analizando matriz curricular y organizando orden pedagógico DUA/ERCA...')
-
       const res = await fetch('/api/generar-plan', { 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -366,7 +481,10 @@ export default function PlanificadorPilotoNuevoPage() {
           trimestre: form.trimestre,
           noSemanas: parseInt(form.noSemanas) || 7,
           bloquesManuales: bloquesCompetencias,
-          formatoImpresion: formatoImpresion
+          formatoImpresion: formatoImpresion,
+          tituloSiaUsuario: form.tituloSia,
+          descripcionSiaUsuario: form.descripcionSia,
+          temasTrimestreUsuario: form.asignaturasConexion
         })
       })
 
@@ -380,21 +498,26 @@ export default function PlanificadorPilotoNuevoPage() {
       const data = await res.json()
       if (data.error) throw new Error(data.error)
 
-      setMensajeEstadoIA('Guardando planificación en tu perfil...')
-
       const semanasGeneradas = data.semanas && Array.isArray(data.semanas) 
         ? data.semanas.map((s: any, idx: number) => ({
             numero: s.numero || (idx + 1),
             tema: s.temaSemana || s.tema || `Tema ${idx + 1}`,
-            indicador: s.codigoIndicador || s.indicador || '',
+            competencia: s.competencia || '',
+            codigoIndicador: s.codigoIndicador || '',
+            indicador: s.indicador || s.codigoIndicador || '',
+            declarativo: s.declarativo || '',
+            procedimental: s.procedimental || '',
+            actitudinal: s.actitudinal || '',
             inicio: s.sugerenciasInicio || '',
             desarrollo: s.sugerenciasDesarrollo || '',
             cierre: s.sugerenciasCierre || '',
             recursos: s.recursos || 'Material concreto, fichas de trabajo, recursos didácticos.',
-            tecnica: s.tecnica || 'Observación sistemática',
-            instrumento: s.instrumento || 'Lista de cotejo'
+            tecnica: s.tecnica || 'Análisis de desempeño y Coevaluación',
+            instrumento: s.instrumento || 'Escala descriptiva y Rúbrica sintética'
           }))
         : semanas
+
+      const paraleloSeguro = (paraleloSeleccionado || 'A').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 2) || 'A'
 
       const datosPlan = {
         docente_id: user.id,
@@ -402,7 +525,7 @@ export default function PlanificadorPilotoNuevoPage() {
         asignatura: materiaSeleccionada,
         subnivel: subnivel,
         grado_curso: gradoSeleccionado,
-        paralelo: paraleloSeleccionado,
+        paralelo: paraleloSeguro,
         trimestre: form.trimestre,
         no_semanas: form.noSemanas,
         titulo_sia: data.tituloSia || form.tituloSia,
@@ -413,80 +536,330 @@ export default function PlanificadorPilotoNuevoPage() {
         semanas: semanasGeneradas
       }
 
-      // 2. Inserción en la base de datos (si algo falló antes de aquí, NO se consume cupo)
       let queryRes = null
       if (planId) {
-        queryRes = await supabase.from('planificaciones_microcurriculares').update(datosPlan).eq('id', planId).select().single()
+        queryRes = await supabase
+          .from('planificaciones_microcurriculares')
+          .update(datosPlan)
+          .eq('id', planId)
+          .eq('docente_id', user.id)
+          .select()
+          .single()
       } else {
-        queryRes = await supabase.from('planificaciones_microcurriculares').insert([datosPlan]).select().single()
+        queryRes = await supabase
+          .from('planificaciones_microcurriculares')
+          .insert([datosPlan])
+          .select()
+          .single()
       }
 
       if (queryRes.error) throw queryRes.error
 
-      // Actualizar contador visual
+      detenerProgresoVisual(true)
       setPlanificacionesHoy(prev => prev + 1)
+      setPlanificacionesMes(prev => prev + 1)
 
       const nuevoId = queryRes.data.id
       const formatoParam = formatoImpresion === 'piloto_v2' ? 'actualizado' : 'oficial'
-      router.push(`/docente/planificadorpiloto/ver?id=${nuevoId}&formato=${formatoParam}`)
+
+      setTimeout(() => {
+        router.push(`/docente/planificadorpiloto/ver?id=${nuevoId}&formato=${formatoParam}`)
+      }, 450)
 
     } catch (e: any) {
       clearTimeout(timeoutId)
-      // Si existió error, NO se guarda nada y se notifica al usuario
+      detenerProgresoVisual(false)
       if (e.name === 'AbortError') {
-        alert('La generación tardó más de lo esperado en responder. Tu intento NO fue consumido; por favor intenta nuevamente.')
+        alert('La generación tardó más de lo esperado en responder. Tu cupo NO fue consumido; por favor intenta nuevamente.')
       } else {
-        alert('❌ Error al generar planificación: ' + e.message + '\n\n(Tu cupo diario no fue consumido).')
+        alert('Error al generar planificación: ' + e.message + ' (Tu cupo no fue consumido).')
       }
       setGenerandoIA(false)
     }
   }
 
-  if (sinAsignacion) {
-    return (
-      <div className="flex h-[70vh] items-center justify-center font-sans p-4">
-        <div className="bg-white p-8 rounded-3xl shadow-xl border border-rose-200 max-w-md w-full text-center space-y-4">
-          <div className="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl mx-auto flex items-center justify-center text-2xl font-black">
-            ⚠️
-          </div>
-          <h2 className="text-base font-bold text-slate-900 uppercase">Sin Carga Horaria Asignada</h2>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            No tienes grados ni asignaturas configuradas en tu perfil. Solicita al Superadministrador que te asigne tu carga horaria desde su panel de control.
-          </p>
-          <button
-            onClick={() => router.push('/docente')}
-            className="px-5 py-2.5 bg-[#4b4c99] text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer"
-          >
-            Volver al Panel Docente
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  const cuposRestantes = Math.max(0, LIMITE_DIARIO - planificacionesHoy)
-  const cupoAgotado = cuposRestantes === 0
+  const limiteMensualTotal = LIMITE_MENSUAL_BASE + creditosExtraMes
+  const cuposRestantesDia = Math.max(0, LIMITE_DIARIO - planificacionesHoy)
+  const cuposRestantesMes = Math.max(0, limiteMensualTotal - planificacionesMes)
+  const cupoAgotado = cuposRestantesDia === 0 || cuposRestantesMes === 0
+  const progresoRedondeado = Math.round(progresoIA)
 
   return (
     <div className="planificador-app bg-slate-100 min-h-screen p-6 font-sans relative selection:bg-[#4b4c99] selection:text-white">
       
+      {/* VENTANA FLOTANTE DE PROGRESO 0 % A 100 % */}
       {generandoIA && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white p-8 rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full mx-4 text-center space-y-4">
-            <div className="w-14 h-14 bg-indigo-50 text-[#4b4c99] rounded-2xl mx-auto flex items-center justify-center text-2xl font-black animate-bounce">
-              ✨
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4">
+          <div className="bg-white p-8 rounded-[32px] shadow-2xl border border-slate-200 max-w-md w-full text-center space-y-5">
+            <div className="w-16 h-16 bg-indigo-50 text-[#4b4c99] rounded-2xl mx-auto flex items-center justify-center border border-indigo-100 shadow-2xs">
+              <span className="text-lg font-black">{progresoRedondeado}%</span>
             </div>
-            <div className="space-y-2">
-              <h3 className="font-black text-slate-900 text-sm uppercase tracking-wide">
-                Generando Planificación Inteligente
+
+            <div className="space-y-1.5">
+              <h3 className="font-black text-slate-900 text-sm uppercase tracking-wider">
+                Construyendo Planificación Microcurricular
               </h3>
-              <p className="text-xs text-slate-600 font-bold leading-relaxed transition-all duration-300">
+              <p className="text-xs text-[#4b4c99] font-bold min-h-[1.25rem] transition-all duration-300">
                 {mensajeEstadoIA}
               </p>
             </div>
-            <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-              <div style={{ backgroundColor: '#4b4c99' }} className="h-full rounded-full animate-pulse w-3/4"></div>
+
+            {/* Barra de progreso 0 - 100 % */}
+            <div className="space-y-2">
+              <div className="w-full bg-slate-100 h-3.5 rounded-full overflow-hidden border border-slate-200 p-0.5">
+                <div
+                  style={{
+                    width: `${progresoRedondeado}%`,
+                    backgroundColor: progresoRedondeado === 100 ? '#45b3a5' : '#4b4c99',
+                  }}
+                  className="h-full rounded-full transition-all duration-500 ease-out"
+                />
+              </div>
+
+              {/* Lista de hitos del proceso */}
+              <div className="text-left bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80 space-y-1.5">
+                {PASOS_GENERACION_IA.map((paso, idx) => {
+                  const completado = progresoRedondeado > paso.hasta || progresoRedondeado === 100
+                  const activo = !completado && mensajeEstadoIA === paso.texto
+                  return (
+                    <div key={idx} className="flex items-center gap-2 text-[11px]">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          completado
+                            ? 'bg-[#45b3a5]'
+                            : activo
+                            ? 'bg-[#4b4c99] animate-ping'
+                            : 'bg-slate-300'
+                        }`}
+                      />
+                      <span
+                        className={
+                          completado
+                            ? 'text-slate-500 line-through font-medium'
+                            : activo
+                            ? 'text-slate-900 font-black'
+                            : 'text-slate-400 font-medium'
+                        }
+                      >
+                        {paso.texto}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL COMPRA DE CRÉDITOS EXTRA ($0.15 POR PLANIFICACIÓN) */}
+      {mostrarModalCompra && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="bg-white rounded-[32px] max-w-2xl w-full p-6 md:p-8 shadow-2xl border border-slate-200 space-y-5 my-8">
+            <div className="flex justify-between items-start border-b border-slate-100 pb-4">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#f6c358]/30 text-slate-900">
+                  Ampliación de Cupo Mensual • $0.15 por planificación
+                </span>
+                <h2 className="text-lg font-black text-slate-900 mt-1.5">
+                  Comprar Planificaciones Adicionales
+                </h2>
+              </div>
+              <button
+                onClick={() => {
+                  setMostrarModalCompra(false)
+                  setMensajeCompra(null)
+                }}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-2.5 py-1 rounded-xl bg-slate-100 cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            {mensajeCompra ? (
+              <div className={`p-5 rounded-2xl border text-xs font-bold space-y-3 ${
+                mensajeCompra.tipo === 'exito'
+                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                  : 'bg-rose-50 text-rose-900 border-rose-200'
+              }`}>
+                <p>{mensajeCompra.texto}</p>
+                {mensajeCompra.tipo === 'exito' && (
+                  <button
+                    onClick={() => {
+                      setMostrarModalCompra(false)
+                      setMensajeCompra(null)
+                    }}
+                    style={{ backgroundColor: '#4b4c99' }}
+                    className="px-5 py-2.5 text-white rounded-xl font-black text-xs uppercase tracking-wider cursor-pointer"
+                  >
+                    Entendido
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleEnviarCompraCreditos} className="space-y-5 text-xs">
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                  <div className="flex justify-between items-center">
+                    <label className="font-black text-slate-700 uppercase text-[11px]">
+                      ¿Cuántas planificaciones adicionales deseas añadir?
+                    </label>
+                    <span className="text-xs font-black text-[#4b4c99]">
+                      $0.15 USD c/u
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2">
+                    {[10, 20, 50, 100].map((pack) => (
+                      <button
+                        type="button"
+                        key={pack}
+                        onClick={() => setCantidadCompra(pack)}
+                        className={`py-2.5 rounded-xl font-black text-xs border transition cursor-pointer ${
+                          cantidadCompra === pack
+                            ? 'bg-[#4b4c99] text-white border-[#4b4c99]'
+                            : 'bg-white text-slate-800 border-slate-300 hover:border-[#4b4c99]'
+                        }`}
+                      >
+                        +{pack} (${(pack * PRECIO_CREDITO).toFixed(2)})
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 pt-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-600">Cantidad exacta:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={cantidadCompra}
+                        onChange={(e) => setCantidadCompra(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-24 p-2 border-2 border-slate-300 rounded-xl font-black text-slate-900 text-center bg-white outline-none focus:border-[#4b4c99]"
+                      />
+                    </div>
+                    <div className="text-right">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase">Total a Depositar</span>
+                      <span className="text-xl font-black text-[#4b4c99]">
+                        ${(cantidadCompra * PRECIO_CREDITO).toFixed(2)} USD
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMetodoPagoCompra('TRANSFERENCIA')}
+                    className={`p-3 rounded-2xl border-2 font-black text-xs uppercase transition cursor-pointer ${
+                      metodoPagoCompra === 'TRANSFERENCIA'
+                        ? 'border-[#4b4c99] bg-[#4b4c99]/10 text-[#4b4c99]'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Transferencia / Depósito
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMetodoPagoCompra('DEUNA_QR')}
+                    className={`p-3 rounded-2xl border-2 font-black text-xs uppercase transition cursor-pointer ${
+                      metodoPagoCompra === 'DEUNA_QR'
+                        ? 'border-[#45b3a5] bg-[#45b3a5]/10 text-[#2e857a]'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Pago QR DeUna
+                  </button>
+                </div>
+
+                {metodoPagoCompra === 'TRANSFERENCIA' ? (
+                  <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-2 max-h-48 overflow-y-auto">
+                    <div className="text-[10px] font-black text-slate-600 uppercase space-y-0.5 pb-1 border-b border-slate-200">
+                      <p>Beneficiario: Romulo Fernando Urgilez Siguencia</p>
+                      <p>Cédula: 0350106142 • Correo: educametcap@gmail.com</p>
+                    </div>
+                    {CUENTAS_BANCARIAS.map((cta) => (
+                      <div key={cta.numero} className="flex justify-between items-center bg-white px-3 py-2 rounded-xl border border-slate-200">
+                        <div>
+                          <span className="font-bold text-slate-800">{cta.banco} ({cta.tipo})</span>
+                          <span className="text-slate-600 ml-2 font-mono font-bold">{cta.numero}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(cta.numero)
+                            setCuentaCopiada(cta.numero)
+                            setTimeout(() => setCuentaCopiada(''), 2000)
+                          }}
+                          className="text-[10px] font-black text-[#4b4c99] uppercase cursor-pointer"
+                        >
+                          {cuentaCopiada === cta.numero ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col items-center text-center">
+                    <img
+                      src="/qr-deuna-educamet.png"
+                      alt="QR DeUna Educamet"
+                      className="w-40 h-40 object-contain rounded-xl border border-slate-200 bg-white p-2"
+                    />
+                    <p className="text-[11px] font-bold text-slate-700 mt-2">
+                      Escanea desde DeUna o Banca Móvil Pichincha por ${(cantidadCompra * PRECIO_CREDITO).toFixed(2)} USD
+                    </p>
+                    <p className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                      Beneficiario: Romulo Fernando Urgilez Siguencia
+                    </p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">
+                      N.° Comprobante / Referencia *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={referenciaCompra}
+                      onChange={(e) => setReferenciaCompra(e.target.value)}
+                      placeholder="Ej: 09482716"
+                      className="w-full p-3 border-2 border-slate-200 rounded-xl font-bold text-slate-900 outline-none focus:border-[#4b4c99]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">
+                      Captura del Comprobante *
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      required
+                      onChange={(e) => setArchivoComprobante(e.target.files?.[0] || null)}
+                      className="w-full p-2 border-2 border-slate-200 rounded-xl font-semibold text-slate-700 bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarModalCompra(false)}
+                    className="px-4 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-xl cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={enviandoCompra}
+                    style={{ backgroundColor: '#4b4c99' }}
+                    className="px-6 py-2.5 text-white font-black uppercase tracking-wider rounded-xl shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {enviandoCompra ? 'Enviando Comprobante...' : 'Registrar Compra de Créditos'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -496,26 +869,46 @@ export default function PlanificadorPilotoNuevoPage() {
         <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs flex justify-between items-center flex-wrap gap-4">
           <div>
             <Link href="/docente/planificadorpiloto" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 font-semibold mb-2 transition">
-              ← Volver al listado
+              Volver al listado
             </Link>
             <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">
               Nueva microcurricular por competencias (Piloto Zona 6)
             </h1>
             <p className="text-xs text-slate-500 font-semibold mt-0.5">
-              Currículo por Competencias. Elige las competencias del trimestre; la IA arma las semanas secuenciales.
+              Acceso libre a todos los niveles y asignaturas • 10 planificaciones diarias / {limiteMensualTotal} mensuales
             </p>
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
-            {/* Indicador visual de cupo diario */}
-            <div className={`px-4 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
-              cupoAgotado 
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className={`px-3.5 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+              cuposRestantesDia === 0
+                ? 'bg-rose-50 text-rose-800 border-rose-200' 
+                : 'bg-indigo-50 text-[#4b4c99] border-indigo-200'
+            }`}>
+              <span className="w-2 h-2 rounded-full bg-current"></span>
+              <span>Hoy: {cuposRestantesDia}/{LIMITE_DIARIO}</span>
+            </div>
+
+            <div className={`px-3.5 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+              cuposRestantesMes === 0
                 ? 'bg-rose-50 text-rose-800 border-rose-200' 
                 : 'bg-emerald-50 text-emerald-800 border-emerald-200'
             }`}>
               <span className="w-2 h-2 rounded-full bg-current"></span>
-              <span>{cupoAgotado ? 'Límite diario alcanzado (5/5)' : `${cuposRestantes} de ${LIMITE_DIARIO} disponibles hoy`}</span>
+              <span>
+                Mes: {cuposRestantesMes}/{limiteMensualTotal}
+                {creditosExtraMes > 0 ? ` (+${creditosExtraMes} extra)` : ''}
+              </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setMostrarModalCompra(true)}
+              style={{ backgroundColor: '#f6c358', color: '#422006' }}
+              className="px-4 py-2.5 font-black text-xs rounded-2xl shadow-2xs hover:opacity-95 transition cursor-pointer uppercase tracking-wider"
+            >
+              + Comprar Créditos
+            </button>
 
             <button
               type="button"
@@ -524,7 +917,7 @@ export default function PlanificadorPilotoNuevoPage() {
               style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
               className="px-7 py-3.5 text-white font-black text-xs rounded-2xl shadow-md hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:cursor-not-allowed"
             >
-              <span></span> {generandoIA ? 'Procesando...' : cupoAgotado ? 'Límite alcanzado' : 'Generar planificación'}
+              {generandoIA ? 'Procesando...' : cuposRestantesMes === 0 ? 'Cupo mensual agotado' : cuposRestantesDia === 0 ? 'Límite diario (10/10)' : 'Generar planificación'}
             </button>
           </div>
         </div>
@@ -571,7 +964,7 @@ export default function PlanificadorPilotoNuevoPage() {
                   value={materiaSeleccionada}
                   onChange={(e) => setMateriaSeleccionada(e.target.value)}
                 >
-                  {materiasVisibles.map((mat, i) => (
+                  {materiasDisponibles.map((mat, i) => (
                     <option key={i} value={mat}>{mat}</option>
                   ))}
                 </select>
@@ -632,7 +1025,7 @@ export default function PlanificadorPilotoNuevoPage() {
             
             <div className="space-y-6">
               <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                Marca las competencias de este trimestre. Si dejas indicadores y saberes vacíos, la IA elige 2 o 3 por competencia.
+                Marca las competencias de este trimestre. Si dejas indicadores y saberes vacíos, la IA selecciona y recorta los saberes necesarios en secuencia lógica para cubrir las semanas elegidas.
               </p>
 
               {bloquesCompetencias.map((bloque, idx) => (
@@ -685,7 +1078,7 @@ export default function PlanificadorPilotoNuevoPage() {
                 onClick={() => setMostrarIndicadoresManuales(!mostrarIndicadoresManuales)}
                 className="text-xs text-indigo-600 font-bold bg-transparent border-0 cursor-pointer flex items-center gap-1"
               >
-                {mostrarIndicadoresManuales ? 'Ocultar ∧' : 'Ocultar ∨'}
+                {mostrarIndicadoresManuales ? 'Ocultar' : 'Mostrar'}
               </button>
             </div>
             
@@ -837,7 +1230,7 @@ export default function PlanificadorPilotoNuevoPage() {
               style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
               className="px-9 py-3.5 text-white font-black text-xs rounded-2xl shadow-lg hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:cursor-not-allowed"
             >
-              <span></span> {generandoIA ? 'Generando...' : cupoAgotado ? 'Límite alcanzado' : 'Generar planificación'}
+              {generandoIA ? 'Generando...' : cuposRestantesMes === 0 ? 'Cupo mensual agotado' : cuposRestantesDia === 0 ? 'Límite diario (10/10)' : 'Generar planificación'}
             </button>
           </div>
 

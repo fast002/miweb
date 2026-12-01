@@ -899,7 +899,7 @@ export default function SuperAdminDashboardPage() {
                             <select
                               value={doc.institucion_id || ''}
                               onChange={(e) => handleCambiarInstitucionDocente(doc.id, e.target.value)}
-                              className="p-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none max-w-[220px] shadow-2xs cursor-pointer"
+                              className="p-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none max-w-55 shadow-2xs cursor-pointer"
                             >
                               {instituciones.map((inst) => (
                                 <option key={inst.id} value={inst.id}>

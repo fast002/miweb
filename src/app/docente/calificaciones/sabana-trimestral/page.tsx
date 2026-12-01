@@ -9,6 +9,7 @@ export default function SabanaTrimestralPage() {
 
   const [cargando, setCargando] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
+  const [generandoExcel, setGenerandoExcel] = useState(false)
   const [institucionId, setInstitucionId] = useState('')
   const [nombreInstitucion, setNombreInstitucion] = useState('')
   const [codigoAmie, setCodigoAmie] = useState('00H00000')
@@ -251,7 +252,7 @@ export default function SabanaTrimestralPage() {
   // FUNCIÓN PROFESIONAL DE DESCARGA DIRECTA DE PDF PARA LA SÁBANA
   const generarPdfSabana = async () => {
     if (estudiantes.length === 0 || materiasUnicas.length === 0) {
-      alert('⚠ No hay datos suficientes para generar el reporte de la sábana trimestral.')
+      alert('No hay datos suficientes para generar el reporte de la sábana trimestral.')
       return
     }
 
@@ -376,6 +377,320 @@ export default function SabanaTrimestralPage() {
     }
   }
 
+  // FUNCIÓN PROFESIONAL DE DESCARGA EN EXCEL CON LOGO Y DISEÑO INSTITUCIONAL
+  const generarExcelSabana = async () => {
+    if (estudiantes.length === 0 || materiasUnicas.length === 0) {
+      alert('No hay datos suficientes para generar el reporte en Excel de la sábana trimestral.')
+      return
+    }
+
+    setGenerandoExcel(true)
+    try {
+      const ExcelJS = (await import('exceljs')).default
+      const workbook = new ExcelJS.Workbook()
+      workbook.creator = 'Educamet SGA'
+      workbook.created = new Date()
+
+      const nombreHoja = `Sabana_${trimestreSeleccionado}`.replace(/[^a-zA-Z0-9_]/g, '').substring(0, 31)
+      const ws = workbook.addWorksheet(nombreHoja, {
+        pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+      })
+
+      const colsPorMateria = esBasicaElemental ? 2 : 5
+      const totalCols = 3 + materiasUnicas.length * colsPorMateria
+
+      const bordeDelgado = {
+        top: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } }
+      }
+
+      // 1. ENCABEZADO INSTITUCIONAL (Filas 1 a 3)
+      ws.getRow(1).height = 24
+      ws.getRow(2).height = 18
+      ws.getRow(3).height = 20
+
+      ws.mergeCells(1, 1, 3, 2)
+      ws.mergeCells(1, 3, 1, totalCols)
+      ws.mergeCells(2, 3, 2, totalCols)
+      ws.mergeCells(3, 3, 3, totalCols)
+
+      ws.getCell(1, 3).value = (nombreInstitucion || 'UNIDAD EDUCATIVA').toUpperCase()
+      ws.getCell(1, 3).font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1E293B' } }
+      ws.getCell(1, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      ws.getCell(2, 3).value = `CÓDIGO AMIE: ${codigoAmie || '00H00000'}   •   AÑO LECTIVO: ${anioLectivoVigente || '2026-2027'}`
+      ws.getCell(2, 3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF4B4C99' } }
+      ws.getCell(2, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      ws.getCell(3, 3).value = `SÁBANA CONSOLIDADA DE RENDIMIENTO — ${trimestreSeleccionado.toUpperCase()}`
+      ws.getCell(3, 3).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } }
+      ws.getCell(3, 3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4B4C99' } }
+      ws.getCell(3, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      for (let r = 1; r <= 3; r++) {
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = ws.getCell(r, c)
+          cell.border = bordeDelgado
+          if (r < 3) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }
+          }
+        }
+      }
+
+      if (logoUrl) {
+        try {
+          const response = await fetch(logoUrl)
+          if (response.ok) {
+            const arrayBuffer = await response.arrayBuffer()
+            const extLower = logoUrl.toLowerCase()
+            const extension: 'png' | 'jpeg' = extLower.includes('.jpg') || extLower.includes('.jpeg') ? 'jpeg' : 'png'
+            const imageId = workbook.addImage({
+              buffer: arrayBuffer,
+              extension
+            })
+            ws.addImage(imageId, {
+              tl: { col: 0.35, row: 0.15 },
+              ext: { width: 64, height: 64 }
+            })
+          }
+        } catch (logoErr) {
+          console.warn('No se pudo incrustar el logo en Excel:', logoErr)
+        }
+      }
+
+      ws.getRow(4).height = 8
+
+      // 2. FICHA INFORMATIVA DEL CURSO (Filas 5 a 7)
+      const colMitad = Math.max(4, Math.ceil(totalCols / 2))
+      const datosFicha = [
+        { label1: 'DOCENTE / TUTOR:', val1: nombresDocente || 'Docente', label2: 'CURSO / PARALELO:', val2: `${gradoSeleccionado} "${paraleloSeleccionado}"` },
+        { label1: 'JORNADA:', val1: jornadaSeleccionada, label2: 'PERIODO:', val2: trimestreSeleccionado },
+        { label1: 'TOTAL ESTUDIANTES:', val1: `${estudiantes.length} Estudiantes`, label2: 'ASIGNATURAS:', val2: `${materiasUnicas.length} Asignaturas` }
+      ]
+
+      datosFicha.forEach((item, i) => {
+        const rowNum = 5 + i
+        ws.getRow(rowNum).height = 20
+
+        ws.mergeCells(rowNum, 1, rowNum, 2)
+        ws.getCell(rowNum, 1).value = item.label1
+        ws.getCell(rowNum, 1).font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF4B4C99' } }
+        ws.getCell(rowNum, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+
+        if (colMitad > 3) {
+          ws.mergeCells(rowNum, 3, rowNum, colMitad)
+        }
+        ws.getCell(rowNum, 3).value = item.val1
+        ws.getCell(rowNum, 3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        const colLabel2 = colMitad + 1
+        ws.getCell(rowNum, colLabel2).value = item.label2
+        ws.getCell(rowNum, colLabel2).font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF4B4C99' } }
+        ws.getCell(rowNum, colLabel2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+
+        if (totalCols > colLabel2 + 1) {
+          ws.mergeCells(rowNum, colLabel2 + 1, rowNum, totalCols)
+        }
+        ws.getCell(rowNum, colLabel2 + 1).value = item.val2
+        ws.getCell(rowNum, colLabel2 + 1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = ws.getCell(rowNum, c)
+          cell.border = bordeDelgado
+          cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+        }
+      })
+
+      ws.getRow(8).height = 10
+
+      // 3. ENCABEZADOS DE LA SÁBANA (Filas 9 y 10)
+      const rowMat = 9
+      const rowSub = 10
+      ws.getRow(rowMat).height = 24
+      ws.getRow(rowSub).height = 28
+
+      ws.mergeCells(rowMat, 1, rowSub, 1)
+      ws.getCell(rowMat, 1).value = 'NRO'
+
+      ws.mergeCells(rowMat, 2, rowSub, 2)
+      ws.getCell(rowMat, 2).value = 'CÉDULA'
+
+      ws.mergeCells(rowMat, 3, rowSub, 3)
+      ws.getCell(rowMat, 3).value = 'APELLIDOS Y NOMBRES'
+
+      ;[1, 2, 3].forEach((cIdx) => {
+        const cell = ws.getCell(rowMat, cIdx)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } }
+        cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        ws.getCell(rowMat, cIdx).border = bordeDelgado
+        ws.getCell(rowSub, cIdx).border = bordeDelgado
+      })
+
+      const paletaExcel = [
+        { headerArgb: 'FF4B4C99', subArgb: 'FFEEF2FF', promArgb: 'FFE0E7FF', textArgb: 'FF313270' },
+        { headerArgb: 'FF389186', subArgb: 'FFF0FDFA', promArgb: 'FFCCFBF1', textArgb: 'FF115E59' },
+        { headerArgb: 'FFD99B1E', subArgb: 'FFFFFBEB', promArgb: 'FFFEF3C7', textArgb: 'FF92400E' },
+        { headerArgb: 'FF4A5568', subArgb: 'FFF8FAFC', promArgb: 'FFE2E8F0', textArgb: 'FF1E293B' },
+        { headerArgb: 'FF2B6CB0', subArgb: 'FFEFF6FF', promArgb: 'FFDBEAFE', textArgb: 'FF1E40AF' },
+        { headerArgb: 'FF7B341E', subArgb: 'FFFFF7ED', promArgb: 'FFFFEDD5', textArgb: 'FF9A3412' },
+        { headerArgb: 'FF553C9A', subArgb: 'FFF5F3FF', promArgb: 'FFEDE9FE', textArgb: 'FF4C1D95' }
+      ]
+
+      materiasUnicas.forEach((materia, idxMat) => {
+        const pal = paletaExcel[idxMat % paletaExcel.length]
+        const startCol = 4 + idxMat * colsPorMateria
+        const endCol = startCol + colsPorMateria - 1
+
+        ws.mergeCells(rowMat, startCol, rowMat, endCol)
+        ws.getCell(rowMat, startCol).value = materia.toUpperCase()
+
+        for (let c = startCol; c <= endCol; c++) {
+          const cell = ws.getCell(rowMat, c)
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: pal.headerArgb } }
+          cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+          cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+          cell.border = bordeDelgado
+        }
+
+        if (esBasicaElemental) {
+          ws.getCell(rowSub, startCol).value = 'PROMEDIO'
+          ws.getCell(rowSub, startCol + 1).value = 'CALF. CUALI.'
+          ;[startCol, startCol + 1].forEach((c) => {
+            const subCell = ws.getCell(rowSub, c)
+            subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: pal.subArgb } }
+            subCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: pal.textArgb } }
+            subCell.alignment = { vertical: 'middle', horizontal: 'center' }
+            subCell.border = bordeDelgado
+          })
+        } else {
+          const labelsSub = ['EVA. FORM.', '70%', 'EVA. SUM.', '30%', 'PROM.']
+          labelsSub.forEach((lbl, offset) => {
+            const subCell = ws.getCell(rowSub, startCol + offset)
+            subCell.value = lbl
+            const esProm = offset === 4
+            subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: esProm ? pal.headerArgb : pal.subArgb } }
+            subCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: esProm ? 'FFFFFFFF' : 'FF1E293B' } }
+            subCell.alignment = { vertical: 'middle', horizontal: 'center' }
+            subCell.border = bordeDelgado
+          })
+        }
+      })
+
+      // 4. FILAS DE ESTUDIANTES (Desde Fila 11)
+      estudiantes.forEach((est, index) => {
+        const rowNum = 11 + index
+        const row = ws.getRow(rowNum)
+        row.height = 20
+        const notasEstudiante = matrizCalificaciones[est.id] || {}
+
+        row.getCell(1).value = index + 1
+        row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
+        row.getCell(1).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF64748B' } }
+        row.getCell(1).border = bordeDelgado
+
+        row.getCell(2).value = est.cedula || 'S/N'
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
+        row.getCell(2).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF475569' } }
+        row.getCell(2).border = bordeDelgado
+
+        row.getCell(3).value = `${est.apellidos} ${est.nombres}`.toUpperCase()
+        row.getCell(3).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+        row.getCell(3).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+        row.getCell(3).border = bordeDelgado
+
+        materiasUnicas.forEach((materia, idxMat) => {
+          const pal = paletaExcel[idxMat % paletaExcel.length]
+          const startCol = 4 + idxMat * colsPorMateria
+          const valMateria = notasEstudiante[materia] || { formativo: 0, formativo70: 0, sumativo: 0, sumativo30: 0, promedio: 0 }
+          const escalaCuali = obtenerEscalaElemental(valMateria.promedio)
+
+          if (esBasicaElemental) {
+            const cProm = row.getCell(startCol)
+            cProm.value = Number(valMateria.promedio.toFixed(2))
+            cProm.numFmt = '0.00'
+            cProm.alignment = { vertical: 'middle', horizontal: 'center' }
+            cProm.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+            cProm.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: pal.subArgb } }
+            cProm.border = bordeDelgado
+
+            const cCuali = row.getCell(startCol + 1)
+            cCuali.value = escalaCuali || '0.00'
+            cCuali.alignment = { vertical: 'middle', horizontal: 'center' }
+            cCuali.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: pal.textArgb } }
+            cCuali.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: pal.promArgb } }
+            cCuali.border = bordeDelgado
+          } else {
+            const valores = [
+              valMateria.formativo,
+              valMateria.formativo70,
+              valMateria.sumativo,
+              valMateria.sumativo30,
+              valMateria.promedio
+            ]
+            valores.forEach((v, offset) => {
+              const cell = row.getCell(startCol + offset)
+              cell.value = Number(v.toFixed(2))
+              cell.numFmt = '0.00'
+              cell.alignment = { vertical: 'middle', horizontal: 'center' }
+              const esProm = offset === 4
+              cell.font = {
+                name: 'Calibri',
+                size: 9.5,
+                bold: esProm || offset === 1 || offset === 3,
+                color: { argb: esProm ? pal.textArgb : 'FF1E293B' }
+              }
+              cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: esProm ? pal.promArgb : pal.subArgb } }
+              cell.border = bordeDelgado
+            })
+          }
+        })
+      })
+
+      // 5. FIRMA DE RESPONSABILIDAD AL PIE
+      const filaFirma = 13 + estudiantes.length
+      ws.mergeCells(filaFirma, 2, filaFirma, 4)
+      ws.getCell(filaFirma, 2).value = '________________________________________'
+      ws.getCell(filaFirma, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 1, 2, filaFirma + 1, 4)
+      ws.getCell(filaFirma + 1, 2).value = (nombresDocente || 'DOCENTE RESPONSABLE / TUTOR').toUpperCase()
+      ws.getCell(filaFirma + 1, 2).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+      ws.getCell(filaFirma + 1, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 2, 2, filaFirma + 2, 4)
+      ws.getCell(filaFirma + 2, 2).value = 'DOCENTE RESPONSABLE / TUTOR'
+      ws.getCell(filaFirma + 2, 2).font = { name: 'Calibri', size: 8.5, color: { argb: 'FF64748B' } }
+      ws.getCell(filaFirma + 2, 2).alignment = { horizontal: 'center' }
+
+      // Anchos de columna
+      ws.getColumn(1).width = 6
+      ws.getColumn(2).width = 16
+      ws.getColumn(3).width = 36
+      for (let c = 4; c <= totalCols; c++) {
+        ws.getColumn(c).width = 11
+      }
+
+      const buffer = await workbook.xlsx.writeBuffer()
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      })
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `Sabana_${gradoSeleccionado}_${paraleloSeleccionado}_${trimestreSeleccionado}.xlsx`.replace(/\s+/g, '_')
+      a.click()
+      window.URL.revokeObjectURL(url)
+    } catch (e: any) {
+      console.error(e)
+      alert('Error al generar el Excel de la sábana: ' + e.message)
+    } finally {
+      setGenerandoExcel(false)
+    }
+  }
+
   const esAnioCerrado = anosCerrados.includes(anioLectivoVigente)
 
   const obtenerEscalaElemental = (nota: number) => {
@@ -454,7 +769,10 @@ export default function SabanaTrimestralPage() {
         <div className="flex items-center gap-2.5 flex-wrap">
           {/* SELECTOR DE PERIODO */}
           <div className="bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-300 flex items-center gap-2 shadow-2xs">
-            <span className="text-[10px] font-bold text-slate-500 uppercase">📅 Periodo:</span>
+            <svg className="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+            <span className="text-[10px] font-bold text-slate-500 uppercase">Periodo:</span>
             {periodosDisponibles.length === 0 ? (
               <span className="text-xs font-bold text-amber-700 italic">Sin años creados</span>
             ) : (
@@ -465,7 +783,7 @@ export default function SabanaTrimestralPage() {
                 className="bg-transparent text-xs font-bold outline-none cursor-pointer"
               >
                 {periodosDisponibles.map(p => (
-                  <option key={p} value={p}>{p} {anosCerrados.includes(p) ? '🔒 (Cerrado)' : ''}</option>
+                  <option key={p} value={p}>{p} {anosCerrados.includes(p) ? '(Cerrado)' : ''}</option>
                 ))}
               </select>
             )}
@@ -473,9 +791,24 @@ export default function SabanaTrimestralPage() {
 
           <button
             onClick={() => router.push('/docente/calificaciones')}
-            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 shadow-2xs transition cursor-pointer"
+            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 shadow-2xs transition cursor-pointer flex items-center gap-1.5"
           >
-            ← Volver a Calificaciones
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+            </svg>
+            Volver a Calificaciones
+          </button>
+
+          {/* BOTÓN DESCARGAR EXCEL */}
+          <button
+            onClick={generarExcelSabana}
+            disabled={generandoExcel || estudiantes.length === 0 || !anioLectivoVigente}
+            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            {generandoExcel ? 'Generando Excel...' : 'Descargar Sábana Excel'}
           </button>
 
           {/* BOTÓN DESCARGAR PDF */}
@@ -485,7 +818,10 @@ export default function SabanaTrimestralPage() {
             style={{ backgroundColor: '#45b3a5', color: '#0f2925' }}
             className="px-5 py-2.5 font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
           >
-            <span></span> {generandoPdf ? 'Generando PDF...' : 'Descargar Sábana PDF'}
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+            </svg>
+            {generandoPdf ? 'Generando PDF...' : 'Descargar Sábana PDF'}
           </button>
         </div>
       </div>
@@ -494,9 +830,12 @@ export default function SabanaTrimestralPage() {
       {!anioLectivoVigente && !cargando && (
         <div 
           style={{ backgroundColor: 'rgba(246, 195, 88, 0.1)', borderColor: 'rgba(246, 195, 88, 0.4)', color: '#855d11' }}
-          className="border p-4 rounded-2xl text-xs font-bold shadow-2xs"
+          className="border p-4 rounded-2xl text-xs font-bold shadow-2xs flex items-center gap-2.5"
         >
-          ⚠️ La Dirección aún no ha aperturado ni establecido un año lectivo activo en el sistema. Por favor, solicite al rector que configure y active el periodo escolar.
+          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span>La Dirección aún no ha aperturado ni establecido un año lectivo activo en el sistema. Por favor, solicite al rector que configure y active el periodo escolar.</span>
         </div>
       )}
 
@@ -644,13 +983,13 @@ export default function SabanaTrimestralPage() {
               {!anioLectivoVigente ? (
                 <tr>
                   <td colSpan={3 + (materiasUnicas.length * (esBasicaElemental ? 2 : 5))} className="p-8 text-center text-amber-800 font-bold bg-amber-50">
-                    ⚠️ No hay un año lectivo activo configurado en la institución.
+                    No hay un año lectivo activo configurado en la institución.
                   </td>
                 </tr>
               ) : asignaciones.length === 0 ? (
                 <tr>
                   <td colSpan={3 + (materiasUnicas.length * (esBasicaElemental ? 2 : 5))} className="p-8 text-center text-amber-800 font-bold bg-amber-50">
-                    ⚠️ No tienes carga horaria asignada para el periodo vigente ({anioLectivoVigente}).
+                    No tienes carga horaria asignada para el periodo vigente ({anioLectivoVigente}).
                   </td>
                 </tr>
               ) : estudiantes.length === 0 ? (

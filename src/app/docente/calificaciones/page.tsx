@@ -13,11 +13,21 @@ interface ColumnaInsumo {
   descripcion: string
 }
 
+interface DesgloseNotas {
+  promFormativo10: number
+  equiv70: number
+  promSumativo10: number
+  equiv30: number
+  promFinal: number
+  tieneSumativas: boolean
+}
+
 export default function RegistroCalificacionesPage() {
   const router = useRouter()
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [generandoPdf, setGenerandoPdf] = useState(false)
+  const [generandoExcel, setGenerandoExcel] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
 
   const [docenteId, setDocenteId] = useState('')
@@ -367,11 +377,14 @@ export default function RegistroCalificacionesPage() {
   }).filter(g => g.count > 0)
 
   // =========================================================================
-  // CALCULO DE PROMEDIO: 
-  // - Sin sumativas: refleja el 70% ganado (PromFormativo * 0.70)
-  // - Con sumativas: suma el 30% ganado completando el 100% de la escala
+  // DESGLOSE COMPLETO DE CALIFICACIONES:
+  // - promFormativo10: Promedio puro sobre 10.00 de los insumos formativos
+  // - equiv70: Equivalente ponderado al 70% (sobre 7.00 pts)
+  // - promSumativo10: Promedio puro sobre 10.00 de aportes sumativos
+  // - equiv30: Equivalente ponderado al 30% (sobre 3.00 pts)
+  // - promFinal: Suma de equiv70 + equiv30 (o promedio simple en Básica Elemental)
   // =========================================================================
-  const calcularNotaFinal = (estId: string) => {
+  const calcularDesgloseNotas = (estId: string): DesgloseNotas => {
     const notasIns = notasMap[estId] || {}
     const sum = sumativasMap[estId] || { proyecto_interdisciplinar: 0, evaluacion_estructurada: 0 }
 
@@ -379,14 +392,21 @@ export default function RegistroCalificacionesPage() {
     const tieneAlgunaNotaSumativa = (sum.proyecto_interdisciplinar > 0) || (sum.evaluacion_estructurada > 0)
 
     if (!tieneAlgunaNotaInsumos && !tieneAlgunaNotaSumativa) {
-      return 0
+      return {
+        promFormativo10: 0,
+        equiv70: 0,
+        promSumativo10: 0,
+        equiv30: 0,
+        promFinal: 0,
+        tieneSumativas: false,
+      }
     }
 
-    // 1. INSUMOS FORMATIVOS (Incluye todos los insumos y refuerzos pedagógicos creados)
-    // Las casillas no calificadas o vacías computan como 0.00
     const valoresInsumos: number[] = columnasInsumos.map(col => Number(notasIns[col.id] || 0))
+    const promFormativoRaw = valoresInsumos.length > 0
+      ? valoresInsumos.reduce((a, b) => a + b, 0) / valoresInsumos.length
+      : 0
 
-    // 2. APORTES SUMATIVOS
     const notasSumativasReales: number[] = []
     if (Number(sum.proyecto_interdisciplinar || 0) > 0) {
       notasSumativasReales.push(Number(sum.proyecto_interdisciplinar))
@@ -395,48 +415,74 @@ export default function RegistroCalificacionesPage() {
       notasSumativasReales.push(Number(sum.evaluacion_estructurada))
     }
 
-    // Modalidad Básica Elemental (Promedio ponderado simple de actividades)
-    if (subnivel === 'Básica Elemental') {
-      const todas = [...valoresInsumos, ...notasSumativasReales]
-      if (todas.length === 0) return 0
-      const suma = todas.reduce((a, b) => a + b, 0)
-      return parseFloat((suma / todas.length).toFixed(2))
-    }
-
-    // Modalidad Básica Media, Superior y Bachillerato
-    const promFormativo = valoresInsumos.length > 0
-      ? valoresInsumos.reduce((a, b) => a + b, 0) / valoresInsumos.length
+    const promSumativoRaw = notasSumativasReales.length > 0
+      ? notasSumativasReales.reduce((a, b) => a + b, 0) / notasSumativasReales.length
       : 0
 
-    const aporte70 = promFormativo * 0.70
+    const promFormativo10 = parseFloat(promFormativoRaw.toFixed(2))
+    const equiv70 = parseFloat((promFormativoRaw * 0.70).toFixed(2))
+    const promSumativo10 = parseFloat(promSumativoRaw.toFixed(2))
+    const equiv30 = parseFloat((promSumativoRaw * 0.30).toFixed(2))
 
-    // Si aún no se han registrado notas sumativas, se muestra exclusivamente el 70% obtenido
-    if (notasSumativasReales.length === 0) {
-      return parseFloat(aporte70.toFixed(2))
+    if (subnivel === 'Básica Elemental') {
+      const todas = [...valoresInsumos, ...notasSumativasReales]
+      const suma = todas.reduce((a, b) => a + b, 0)
+      const promSimple = todas.length > 0 ? parseFloat((suma / todas.length).toFixed(2)) : 0
+      return {
+        promFormativo10,
+        equiv70,
+        promSumativo10,
+        equiv30,
+        promFinal: promSimple,
+        tieneSumativas: notasSumativasReales.length > 0,
+      }
     }
 
-    // En cuanto se registra al menos una nota sumativa, se añade su 30% reflejando el 100% de la escala
-    const promSumativo = notasSumativasReales.reduce((a, b) => a + b, 0) / notasSumativasReales.length
-    const aporte30 = promSumativo * 0.30
+    const promFinal = notasSumativasReales.length === 0
+      ? equiv70
+      : parseFloat((equiv70 + equiv30).toFixed(2))
 
-    return parseFloat((aporte70 + aporte30).toFixed(2))
+    return {
+      promFormativo10,
+      equiv70,
+      promSumativo10,
+      equiv30,
+      promFinal,
+      tieneSumativas: notasSumativasReales.length > 0,
+    }
+  }
+
+  const calcularNotaFinal = (estId: string) => {
+    return calcularDesgloseNotas(estId).promFinal
   }
 
   const obtenerEscalaCualitativa = (prom: number, tieneSumativas: boolean) => {
-    // Si no tiene sumativas y se visualiza sobre 7.00 puntos (70%)
-    if (!tieneSumativas) {
+    if (!tieneSumativas && subnivel !== 'Básica Elemental') {
       if (prom >= 6.30) return { label: 'DAR (70%)', color: 'bg-emerald-100 text-emerald-800 border border-emerald-200' }
       if (prom >= 4.90) return { label: 'AAR (70%)', color: 'bg-blue-100 text-blue-800 border border-blue-200' }
       if (prom >= 2.80) return { label: 'PA (70%)', color: 'bg-amber-100 text-amber-800 border border-amber-200' }
       return { label: 'NA (70%)', color: 'bg-rose-100 text-rose-800 border border-rose-200' }
     }
 
-    // Escala nacional regular sobre 10.00 puntos (100%)
     if (prom >= 9.00) return { label: 'DAR', color: 'bg-emerald-100 text-emerald-800 border border-emerald-200' }
     if (prom >= 7.00) return { label: 'AAR', color: 'bg-blue-100 text-blue-800 border border-blue-200' }
     if (prom >= 4.01) return { label: 'PA', color: 'bg-amber-100 text-amber-800 border border-amber-200' }
     return { label: 'NA', color: 'bg-rose-100 text-rose-800 border border-rose-200' }
   }
+
+  // Cálculo del promedio general de todos los estudiantes con calificación
+  const calcularPromedioGeneralCurso = () => {
+    if (estudiantes.length === 0) return { promedioGeneral: 0, tieneSumativasGlobal: false }
+    const desgloses = estudiantes.map(e => calcularDesgloseNotas(e.id)).filter(d => d.promFinal > 0)
+    if (desgloses.length === 0) return { promedioGeneral: 0, tieneSumativasGlobal: false }
+    const suma = desgloses.reduce((acc, d) => acc + d.promFinal, 0)
+    const promedioGeneral = parseFloat((suma / desgloses.length).toFixed(2))
+    const tieneSumativasGlobal = desgloses.some(d => d.tieneSumativas)
+    return { promedioGeneral, tieneSumativasGlobal }
+  }
+
+  const { promedioGeneral: promedioGeneralCurso, tieneSumativasGlobal } = calcularPromedioGeneralCurso()
+  const escalaGeneralCurso = obtenerEscalaCualitativa(promedioGeneralCurso, tieneSumativasGlobal)
 
   const getHeaderColor = (cat: CategoriaInsumo) => {
     switch (cat) {
@@ -482,9 +528,8 @@ export default function RegistroCalificacionesPage() {
 
       const payloadResumen = estudiantes.map(est => {
         const sum = sumativasMap[est.id] || { proyecto_interdisciplinar: 0, evaluacion_estructurada: 0 }
-        const tieneSumativas = (sum.proyecto_interdisciplinar > 0) || (sum.evaluacion_estructurada > 0)
-        const promFinal = calcularNotaFinal(est.id)
-        const cuali = obtenerEscalaCualitativa(promFinal, tieneSumativas).label
+        const desglose = calcularDesgloseNotas(est.id)
+        const cuali = obtenerEscalaCualitativa(desglose.promFinal, desglose.tieneSumativas).label
 
         const ins1 = columnasInsumos[0] ? (notasMap[est.id]?.[columnasInsumos[0].id] || 0) : 0
         const ins2 = columnasInsumos[1] ? (notasMap[est.id]?.[columnasInsumos[1].id] || 0) : 0
@@ -505,7 +550,7 @@ export default function RegistroCalificacionesPage() {
           refuerzo_pedagogico: 0,
           proyecto_interdisciplinar: sum.proyecto_interdisciplinar,
           evaluacion_estructurada: sum.evaluacion_estructurada,
-          promedio_parcial: promFinal,
+          promedio_parcial: desglose.promFinal,
           cualitativa: cuali,
           anio_lectivo: anioLectivoVigente,
           updated_at: new Date().toISOString()
@@ -602,18 +647,21 @@ export default function RegistroCalificacionesPage() {
       const headersTabla = [
         '#',
         'Apellidos y Nombres',
-        ...columnasOrdenadas.map(c => `${c.descripcion.substring(0, 14)} (${c.categoria === 'Refuerzo Pedagógico' ? 'Ref.' : c.categoria.substring(0, 4)})`),
+        ...columnasOrdenadas.map(c => `${c.descripcion.substring(0, 12)} (${c.categoria === 'Refuerzo Pedagógico' ? 'Ref.' : c.categoria.substring(0, 4)})`),
+        'Prom. Form (/10)',
+        'Equiv. 70%',
         'Proy. Inter.',
         'Ev. Estruct.',
-        'Prom. Actual',
+        'Prom. Sum (/10)',
+        'Equiv. 30%',
+        'Prom. Final',
         'Escala'
       ]
 
       const filasTabla = estudiantes.map((est, index) => {
         const sum = sumativasMap[est.id] || { proyecto_interdisciplinar: 0, evaluacion_estructurada: 0 }
-        const tieneSumativas = (sum.proyecto_interdisciplinar > 0) || (sum.evaluacion_estructurada > 0)
-        const promFinal = calcularNotaFinal(est.id)
-        const cuali = obtenerEscalaCualitativa(promFinal, tieneSumativas)
+        const d = calcularDesgloseNotas(est.id)
+        const cuali = obtenerEscalaCualitativa(d.promFinal, d.tieneSumativas)
 
         const filaValores: any = [
           index + 1,
@@ -625,24 +673,46 @@ export default function RegistroCalificacionesPage() {
           filaValores.push(val > 0 ? val.toFixed(2) : '0.00')
         })
 
+        filaValores.push(d.promFormativo10.toFixed(2))
+        filaValores.push(subnivel !== 'Básica Elemental' ? d.equiv70.toFixed(2) : '-')
         filaValores.push(sum.proyecto_interdisciplinar > 0 ? sum.proyecto_interdisciplinar.toFixed(2) : '-')
         filaValores.push(sum.evaluacion_estructurada > 0 ? sum.evaluacion_estructurada.toFixed(2) : '-')
-        filaValores.push(promFinal.toFixed(2) + (!tieneSumativas && subnivel !== 'Básica Elemental' ? ' (70%)' : ''))
+        filaValores.push(d.tieneSumativas ? d.promSumativo10.toFixed(2) : '-')
+        filaValores.push(subnivel !== 'Básica Elemental' && d.tieneSumativas ? d.equiv30.toFixed(2) : '-')
+        filaValores.push(d.promFinal.toFixed(2))
         filaValores.push(cuali.label)
 
         return filaValores
       })
+
+      // Fila resumen de Promedio General en PDF
+      const filaResumenPdf: any[] = [
+        {
+          content: 'PROMEDIO GENERAL DEL CURSO',
+          colSpan: 2 + columnasOrdenadas.length + 6,
+          styles: { halign: 'right' as const, fontStyle: 'bold' as const, fillColor: [238, 242, 255] }
+        },
+        {
+          content: promedioGeneralCurso.toFixed(2),
+          styles: { halign: 'center' as const, fontStyle: 'bold' as const, fillColor: [238, 242, 255], textColor: [75, 76, 153] }
+        },
+        {
+          content: promedioGeneralCurso > 0 ? escalaGeneralCurso.label : '-',
+          styles: { halign: 'center' as const, fontStyle: 'bold' as const, fillColor: [238, 242, 255] }
+        }
+      ]
+      filasTabla.push(filaResumenPdf)
 
       autoTable(doc, {
         startY: (doc as any).lastAutoTable.finalY + 4,
         theme: 'grid',
         head: [headersTabla],
         body: filasTabla,
-        headStyles: { fillColor: [75, 76, 153], fontSize: 7, halign: 'center' },
-        bodyStyles: { fontSize: 7 },
+        headStyles: { fillColor: [75, 76, 153], fontSize: 6.5, halign: 'center' },
+        bodyStyles: { fontSize: 6.5 },
         columnStyles: {
-          0: { cellWidth: 8, halign: 'center' },
-          1: { cellWidth: 55 }
+          0: { cellWidth: 7, halign: 'center' },
+          1: { cellWidth: 48 }
         }
       })
 
@@ -660,6 +730,438 @@ export default function RegistroCalificacionesPage() {
       alert('Error al generar PDF: ' + e.message)
     } finally {
       setGenerandoPdf(false)
+    }
+  }
+
+  // =========================================================================
+  // EXPORTAR INFORME DE CALIFICACIONES EN FORMATO EXCEL CON LOGO Y DISEÑO
+  // =========================================================================
+  const generarExcelCalificaciones = async () => {
+    if (estudiantes.length === 0) {
+      alert('No hay estudiantes para generar el reporte en Excel.')
+      return
+    }
+
+    setGenerandoExcel(true)
+    try {
+      const ExcelJS = (await import('exceljs')).default
+      const workbook = new ExcelJS.Workbook()
+      workbook.creator = 'Educamet SGA'
+      workbook.created = new Date()
+
+      const nombreHoja = trimestre.replace(/[^a-zA-Z0-9 ]/g, '').substring(0, 31) || 'Calificaciones'
+      const ws = workbook.addWorksheet(nombreHoja, {
+        pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+      })
+
+      const numColsInsumos = columnasOrdenadas.length
+      // #, Estudiante, Insumos..., PromForm10, Equiv70, Proy, Eval, PromSum10, Equiv30, PromFinal, Escala
+      const totalCols = 2 + numColsInsumos + 8
+
+      const bordeDelgado = {
+        top: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } }
+      }
+
+      // 1. ENCABEZADO INSTITUCIONAL (Filas 1 a 3)
+      ws.getRow(1).height = 24
+      ws.getRow(2).height = 18
+      ws.getRow(3).height = 20
+
+      ws.mergeCells(1, 1, 3, 2)
+      ws.mergeCells(1, 3, 1, totalCols)
+      ws.mergeCells(2, 3, 2, totalCols)
+      ws.mergeCells(3, 3, 3, totalCols)
+
+      ws.getCell(1, 3).value = (nombreInstitucion || 'UNIDAD EDUCATIVA').toUpperCase()
+      ws.getCell(1, 3).font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1E293B' } }
+      ws.getCell(1, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      ws.getCell(2, 3).value = `CÓDIGO AMIE: ${codigoAmie || '00H00000'}   •   AÑO LECTIVO: ${anioLectivoVigente || '2026-2027'}`
+      ws.getCell(2, 3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF4B4C99' } }
+      ws.getCell(2, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      ws.getCell(3, 3).value = `REGISTRO DE EVALUACIÓN Y CALIFICACIONES — ${trimestre.toUpperCase()}`
+      ws.getCell(3, 3).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } }
+      ws.getCell(3, 3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4B4C99' } }
+      ws.getCell(3, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      for (let r = 1; r <= 3; r++) {
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = ws.getCell(r, c)
+          cell.border = bordeDelgado
+          if (r < 3) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }
+          }
+        }
+      }
+
+      if (logoUrl) {
+        try {
+          const response = await fetch(logoUrl)
+          if (response.ok) {
+            const arrayBuffer = await response.arrayBuffer()
+            const extLower = logoUrl.toLowerCase()
+            const extension: 'png' | 'jpeg' = extLower.includes('.jpg') || extLower.includes('.jpeg') ? 'jpeg' : 'png'
+            const imageId = workbook.addImage({
+              buffer: arrayBuffer,
+              extension
+            })
+            ws.addImage(imageId, {
+              tl: { col: 0.35, row: 0.15 },
+              ext: { width: 64, height: 64 }
+            })
+          }
+        } catch (logoErr) {
+          console.warn('No se pudo incrustar el logo en Excel:', logoErr)
+        }
+      }
+
+      ws.getRow(4).height = 8
+
+      // 2. FICHA INFORMATIVA DEL DOCENTE Y CURSO (Filas 5 a 7)
+      const colMitad = Math.max(3, Math.ceil(totalCols / 2))
+      const datosFicha = [
+        { label1: 'DOCENTE:', val1: nombresDocente || 'Docente', label2: 'ASIGNATURA:', val2: asignatura },
+        { label1: 'GRADO / CURSO:', val1: grado, label2: 'PARALELO / JORNADA:', val2: `${paralelo} (${jornadaActual})` },
+        { label1: 'SUBNIVEL:', val1: subnivel, label2: 'PERIODO:', val2: trimestre }
+      ]
+
+      datosFicha.forEach((item, i) => {
+        const rowNum = 5 + i
+        ws.getRow(rowNum).height = 20
+
+        ws.getCell(rowNum, 1).value = item.label1
+        ws.getCell(rowNum, 1).font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF4B4C99' } }
+        ws.getCell(rowNum, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+
+        if (colMitad > 2) {
+          ws.mergeCells(rowNum, 2, rowNum, colMitad)
+        }
+        ws.getCell(rowNum, 2).value = item.val1
+        ws.getCell(rowNum, 2).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        const colLabel2 = colMitad + 1
+        ws.getCell(rowNum, colLabel2).value = item.label2
+        ws.getCell(rowNum, colLabel2).font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF4B4C99' } }
+        ws.getCell(rowNum, colLabel2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+
+        if (totalCols > colLabel2 + 1) {
+          ws.mergeCells(rowNum, colLabel2 + 1, rowNum, totalCols)
+        }
+        ws.getCell(rowNum, colLabel2 + 1).value = item.val2
+        ws.getCell(rowNum, colLabel2 + 1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = ws.getCell(rowNum, c)
+          cell.border = bordeDelgado
+          cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+        }
+      })
+
+      ws.getRow(8).height = 10
+
+      // 3. ENCABEZADOS DE LA TABLA DE CALIFICACIONES (Filas 9 y 10)
+      const rowCat = 9
+      const rowSub = 10
+      ws.getRow(rowCat).height = 24
+      ws.getRow(rowSub).height = 34
+
+      ws.mergeCells(rowCat, 1, rowSub, 1)
+      ws.getCell(rowCat, 1).value = '#'
+
+      ws.mergeCells(rowCat, 2, rowSub, 2)
+      ws.getCell(rowCat, 2).value = 'APELLIDOS Y NOMBRES'
+
+      const colorCategoriaExcel = (cat: CategoriaInsumo) => {
+        switch (cat) {
+          case 'Deberes / Indiv.': return 'FF4B4C99'
+          case 'Tareas en Clase': return 'FF4338CA'
+          case 'Actividades Grupales': return 'FF2E857A'
+          case 'Lecciones': return 'FF0F766E'
+          case 'Refuerzo Pedagógico': return 'FFD97706'
+          default: return 'FF334155'
+        }
+      }
+
+      let colCursor = 3
+      gruposHeader.forEach((grupo) => {
+        const startCol = colCursor
+        const endCol = colCursor + grupo.count - 1
+        if (endCol > startCol) {
+          ws.mergeCells(rowCat, startCol, rowCat, endCol)
+        }
+        const cellCat = ws.getCell(rowCat, startCol)
+        cellCat.value = grupo.categoria.toUpperCase()
+        const bgHex = colorCategoriaExcel(grupo.categoria)
+
+        for (let c = startCol; c <= endCol; c++) {
+          const cell = ws.getCell(rowCat, c)
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgHex } }
+          cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+          cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+          cell.border = bordeDelgado
+        }
+        colCursor = endCol + 1
+      })
+
+      // Bloque Resumen Formativo (Prom /10 y Equiv 70%)
+      const colPromForm10 = colCursor
+      const colEquiv70 = colCursor + 1
+      ws.mergeCells(rowCat, colPromForm10, rowCat, colEquiv70)
+      ws.getCell(rowCat, colPromForm10).value = 'RESUMEN FORMATIVO (70%)'
+      for (let c = colPromForm10; c <= colEquiv70; c++) {
+        const cell = ws.getCell(rowCat, c)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2E857A' } }
+        cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
+        cell.border = bordeDelgado
+      }
+
+      // Bloque Aportes Sumativos (Proy, Eval, Prom Sum /10, Equiv 30%)
+      const colProy = colCursor + 2
+      const colEval = colCursor + 3
+      const colPromSum10 = colCursor + 4
+      const colEquiv30 = colCursor + 5
+      ws.mergeCells(rowCat, colProy, rowCat, colEquiv30)
+      ws.getCell(rowCat, colProy).value = subnivel !== 'Básica Elemental' ? 'APORTES SUMATIVOS (30%)' : 'APORTES SUMATIVOS'
+      for (let c = colProy; c <= colEquiv30; c++) {
+        const cell = ws.getCell(rowCat, c)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF313270' } }
+        cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
+        cell.border = bordeDelgado
+      }
+
+      // Promedio Final y Escala
+      const colProm = colCursor + 6
+      const colEscala = colCursor + 7
+      ws.mergeCells(rowCat, colProm, rowSub, colProm)
+      ws.getCell(rowCat, colProm).value = 'PROM.\nFINAL'
+
+      ws.mergeCells(rowCat, colEscala, rowSub, colEscala)
+      ws.getCell(rowCat, colEscala).value = 'ESCALA'
+
+      // Sub-encabezados (Fila 10)
+      columnasOrdenadas.forEach((col, i) => {
+        const cIdx = 3 + i
+        const cell = ws.getCell(rowSub, cIdx)
+        cell.value = `${col.descripcion}\n(#${col.numero})`
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } }
+        cell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF1E293B' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        cell.border = bordeDelgado
+      })
+
+      ws.getCell(rowSub, colPromForm10).value = 'Prom. Form.\n(Sobre 10)'
+      ws.getCell(rowSub, colEquiv70).value = 'Equiv. 70%\n(Sobre 7.00)'
+      ;[colPromForm10, colEquiv70].forEach((cIdx) => {
+        const cell = ws.getCell(rowSub, cIdx)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFCCFBF1' } }
+        cell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF115E59' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        cell.border = bordeDelgado
+      })
+
+      ws.getCell(rowSub, colProy).value = 'Proyecto\nInterdisciplinar'
+      ws.getCell(rowSub, colEval).value = 'Evaluación\nBase Estructurada'
+      ws.getCell(rowSub, colPromSum10).value = 'Prom. Sum.\n(Sobre 10)'
+      ws.getCell(rowSub, colEquiv30).value = 'Equiv. 30%\n(Sobre 3.00)'
+
+      ;[colProy, colEval, colPromSum10, colEquiv30].forEach((cIdx) => {
+        const cell = ws.getCell(rowSub, cIdx)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E7FF' } }
+        cell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF1E1B4B' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        cell.border = bordeDelgado
+      })
+
+      ;[1, 2, colProm, colEscala].forEach((cIdx) => {
+        const cell = ws.getCell(rowCat, cIdx)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } }
+        cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        ws.getCell(rowCat, cIdx).border = bordeDelgado
+        ws.getCell(rowSub, cIdx).border = bordeDelgado
+      })
+
+      // 4. FILAS DE ESTUDIANTES (Desde Fila 11)
+      estudiantes.forEach((est, index) => {
+        const rowNum = 11 + index
+        const row = ws.getRow(rowNum)
+        row.height = 20
+        const esPar = index % 2 === 1
+        const bgFila = esPar ? 'FFF8FAFC' : 'FFFFFFFF'
+
+        const sum = sumativasMap[est.id] || { proyecto_interdisciplinar: 0, evaluacion_estructurada: 0 }
+        const d = calcularDesgloseNotas(est.id)
+        const cuali = obtenerEscalaCualitativa(d.promFinal, d.tieneSumativas)
+
+        row.getCell(1).value = index + 1
+        row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
+        row.getCell(1).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF64748B' } }
+
+        row.getCell(2).value = `${est.apellidos} ${est.nombres}`
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+        row.getCell(2).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+
+        columnasOrdenadas.forEach((col, i) => {
+          const val = Number(notasMap[est.id]?.[col.id] || 0)
+          const cell = row.getCell(3 + i)
+          cell.value = Number(val.toFixed(2))
+          cell.numFmt = '0.00'
+          cell.alignment = { vertical: 'middle', horizontal: 'center' }
+          cell.font = { name: 'Calibri', size: 9.5, color: { argb: val > 0 ? 'FF0F172A' : 'FF94A3B8' } }
+        })
+
+        // Promedio Formativo sobre 10 y Equivalente 70%
+        const cellForm10 = row.getCell(colPromForm10)
+        cellForm10.value = Number(d.promFormativo10.toFixed(2))
+        cellForm10.numFmt = '0.00'
+        cellForm10.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellForm10.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF115E59' } }
+
+        const cellEq70 = row.getCell(colEquiv70)
+        cellEq70.value = subnivel !== 'Básica Elemental' ? Number(d.equiv70.toFixed(2)) : 0
+        cellEq70.numFmt = '0.00'
+        cellEq70.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellEq70.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F766E' } }
+
+        // Sumativas, Promedio Sumativo sobre 10 y Equivalente 30%
+        const cellProy = row.getCell(colProy)
+        cellProy.value = sum.proyecto_interdisciplinar > 0 ? Number(sum.proyecto_interdisciplinar.toFixed(2)) : 0
+        cellProy.numFmt = '0.00'
+        cellProy.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellProy.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E1B4B' } }
+
+        const cellEval = row.getCell(colEval)
+        cellEval.value = sum.evaluacion_estructurada > 0 ? Number(sum.evaluacion_estructurada.toFixed(2)) : 0
+        cellEval.numFmt = '0.00'
+        cellEval.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellEval.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E1B4B' } }
+
+        const cellSum10 = row.getCell(colPromSum10)
+        cellSum10.value = d.tieneSumativas ? Number(d.promSumativo10.toFixed(2)) : 0
+        cellSum10.numFmt = '0.00'
+        cellSum10.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellSum10.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF1E1B4B' } }
+
+        const cellEq30 = row.getCell(colEquiv30)
+        cellEq30.value = subnivel !== 'Básica Elemental' && d.tieneSumativas ? Number(d.equiv30.toFixed(2)) : 0
+        cellEq30.numFmt = '0.00'
+        cellEq30.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellEq30.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF313270' } }
+
+        const cellProm = row.getCell(colProm)
+        cellProm.value = Number(d.promFinal.toFixed(2))
+        cellProm.numFmt = '0.00'
+        cellProm.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellProm.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        const cellEscala = row.getCell(colEscala)
+        cellEscala.value = cuali.label
+        cellEscala.alignment = { vertical: 'middle', horizontal: 'center' }
+
+        let bgEscala = 'FFF1F5F9'
+        let fgEscala = 'FF334155'
+        if (cuali.label.startsWith('DAR')) { bgEscala = 'FFD1FAE5'; fgEscala = 'FF065F46' }
+        else if (cuali.label.startsWith('AAR')) { bgEscala = 'FFDBEAFE'; fgEscala = 'FF1E40AF' }
+        else if (cuali.label.startsWith('PA')) { bgEscala = 'FFFEF3C7'; fgEscala = 'FF92400E' }
+        else if (cuali.label.startsWith('NA')) { bgEscala = 'FFFFE4E6'; fgEscala = 'FF9F1239' }
+
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = row.getCell(c)
+          cell.border = bordeDelgado
+          if (c === colEscala) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgEscala } }
+            cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: fgEscala } }
+          } else if (c === colPromForm10 || c === colEquiv70) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } }
+          } else if (c === colPromSum10 || c === colEquiv30) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+          } else if (c === colProm) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } }
+          } else {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgFila } }
+          }
+        }
+      })
+
+      // 4.5 FILA DE PROMEDIO GENERAL DEL CURSO EN EXCEL
+      const filaPromGen = 11 + estudiantes.length
+      const rowPromGen = ws.getRow(filaPromGen)
+      rowPromGen.height = 22
+      ws.mergeCells(filaPromGen, 1, filaPromGen, colProm - 1)
+      ws.getCell(filaPromGen, 1).value = 'PROMEDIO GENERAL DEL CURSO'
+      ws.getCell(filaPromGen, 1).alignment = { vertical: 'middle', horizontal: 'right', indent: 1 }
+      ws.getCell(filaPromGen, 1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF313270' } }
+
+      const cellPromGenVal = rowPromGen.getCell(colProm)
+      cellPromGenVal.value = Number(promedioGeneralCurso.toFixed(2))
+      cellPromGenVal.numFmt = '0.00'
+      cellPromGenVal.alignment = { vertical: 'middle', horizontal: 'center' }
+      cellPromGenVal.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF4B4C99' } }
+
+      const cellPromGenEsc = rowPromGen.getCell(colEscala)
+      cellPromGenEsc.value = promedioGeneralCurso > 0 ? escalaGeneralCurso.label : '-'
+      cellPromGenEsc.alignment = { vertical: 'middle', horizontal: 'center' }
+      cellPromGenEsc.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF313270' } }
+
+      for (let c = 1; c <= totalCols; c++) {
+        const cell = rowPromGen.getCell(c)
+        cell.border = bordeDelgado
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+      }
+
+      // 5. BLOQUE DE FIRMA DEL DOCENTE AL PIE
+      const filaFirma = 14 + estudiantes.length
+      ws.mergeCells(filaFirma, 2, filaFirma, 4)
+      ws.getCell(filaFirma, 2).value = '________________________________________'
+      ws.getCell(filaFirma, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 1, 2, filaFirma + 1, 4)
+      ws.getCell(filaFirma + 1, 2).value = (nombresDocente || 'DOCENTE RESPONSABLE').toUpperCase()
+      ws.getCell(filaFirma + 1, 2).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+      ws.getCell(filaFirma + 1, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 2, 2, filaFirma + 2, 4)
+      ws.getCell(filaFirma + 2, 2).value = 'DOCENTE RESPONSABLE'
+      ws.getCell(filaFirma + 2, 2).font = { name: 'Calibri', size: 8.5, color: { argb: 'FF64748B' } }
+      ws.getCell(filaFirma + 2, 2).alignment = { horizontal: 'center' }
+
+      // Anchos de columna
+      ws.getColumn(1).width = 6
+      ws.getColumn(2).width = 36
+      for (let i = 0; i < numColsInsumos; i++) {
+        ws.getColumn(3 + i).width = 16
+      }
+      ws.getColumn(colPromForm10).width = 15
+      ws.getColumn(colEquiv70).width = 15
+      ws.getColumn(colProy).width = 17
+      ws.getColumn(colEval).width = 19
+      ws.getColumn(colPromSum10).width = 15
+      ws.getColumn(colEquiv30).width = 15
+      ws.getColumn(colProm).width = 14
+      ws.getColumn(colEscala).width = 15
+
+      // Descargar archivo .xlsx
+      const buffer = await workbook.xlsx.writeBuffer()
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      })
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `Calificaciones_${asignatura}_${grado}_${paralelo}_${trimestre}.xlsx`.replace(/\s+/g, '_')
+      a.click()
+      window.URL.revokeObjectURL(url)
+    } catch (e: any) {
+      console.error(e)
+      alert('Error al generar Excel: ' + e.message)
+    } finally {
+      setGenerandoExcel(false)
     }
   }
 
@@ -708,6 +1210,17 @@ export default function RegistroCalificacionesPage() {
             className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 shadow-2xs transition cursor-pointer"
           >
             Consolidado
+          </button>
+
+          <button
+            onClick={generarExcelCalificaciones}
+            disabled={generandoExcel || estudiantes.length === 0}
+            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            {generandoExcel ? 'Generando Excel...' : 'Exportar Excel'}
           </button>
           
           <button
@@ -863,13 +1376,19 @@ export default function RegistroCalificacionesPage() {
                   ))
                 )}
 
-                <th className="p-2 text-center bg-[#4b4c99] text-white border border-slate-200 font-bold" colSpan={2}>
+                {/* BLOQUE RESUMEN FORMATIVO (70%) */}
+                <th className="p-2 text-center bg-[#45b3a5] text-slate-950 border border-slate-200 font-bold" colSpan={2}>
+                  RESUMEN FORMATIVO (70%)
+                </th>
+
+                {/* BLOQUE APORTES SUMATIVOS (30%) */}
+                <th className="p-2 text-center bg-[#4b4c99] text-white border border-slate-200 font-bold" colSpan={4}>
                   APORTES SUMATIVOS {subnivel !== 'Básica Elemental' && '(30% - ' + trimestre + ')'}
                 </th>
 
                 <th className="p-3 text-center w-28 bg-slate-100 border border-slate-200 font-bold" rowSpan={2}>
                   Prom. Final
-                  <span className="block text-[8px] font-normal text-slate-500 lowercase">(70% parcial o 100% total)</span>
+                  <span className="block text-[8px] font-normal text-slate-500 lowercase">(sobre 10.00)</span>
                 </th>
                 <th className="p-3 text-center w-20 bg-slate-100 border border-slate-200 font-bold" rowSpan={2}>Escala</th>
               </tr>
@@ -899,17 +1418,33 @@ export default function RegistroCalificacionesPage() {
                   ))
                 )}
 
+                <th className="p-1.5 text-center bg-teal-50/70 text-teal-950 border border-slate-200 min-w-24">
+                  Prom. Form.
+                  <span className="block text-[8px] font-normal text-teal-700 lowercase">(sobre 10)</span>
+                </th>
+                <th className="p-1.5 text-center bg-teal-100/70 text-teal-950 border border-slate-200 min-w-24">
+                  Equiv. 70%
+                  <span className="block text-[8px] font-normal text-teal-800 lowercase">(sobre 7.00)</span>
+                </th>
+
                 <th className="p-1.5 text-center bg-indigo-50/50 border border-slate-200 min-w-28">Proy. Interdisciplinar</th>
                 <th className="p-1.5 text-center bg-indigo-50/50 border border-slate-200 min-w-28">Ev. Base Estructurada</th>
+                <th className="p-1.5 text-center bg-indigo-50 text-indigo-950 border border-slate-200 min-w-24">
+                  Prom. Sum.
+                  <span className="block text-[8px] font-normal text-indigo-700 lowercase">(sobre 10)</span>
+                </th>
+                <th className="p-1.5 text-center bg-indigo-100/80 text-indigo-950 border border-slate-200 min-w-24">
+                  Equiv. 30%
+                  <span className="block text-[8px] font-normal text-indigo-700 lowercase">(sobre 3.00)</span>
+                </th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-200">
               {estudiantes.map((est, idx) => {
                 const sum = sumativasMap[est.id] || { proyecto_interdisciplinar: 0, evaluacion_estructurada: 0 }
-                const tieneSumativas = (sum.proyecto_interdisciplinar > 0) || (sum.evaluacion_estructurada > 0)
-                const promFinal = calcularNotaFinal(est.id)
-                const cuali = obtenerEscalaCualitativa(promFinal, tieneSumativas)
+                const d = calcularDesgloseNotas(est.id)
+                const cuali = obtenerEscalaCualitativa(d.promFinal, d.tieneSumativas)
 
                 return (
                   <tr key={est.id} className="hover:bg-slate-50/80 transition-colors">
@@ -937,6 +1472,16 @@ export default function RegistroCalificacionesPage() {
                         </td>
                       ))
                     )}
+
+                    {/* PROMEDIO FORMATIVO SOBRE 10 */}
+                    <td className="p-2 text-center bg-teal-50/40 font-bold text-teal-900 border border-slate-200">
+                      {d.promFormativo10.toFixed(2)}
+                    </td>
+
+                    {/* EQUIVALENTE 70% */}
+                    <td className="p-2 text-center bg-teal-100/40 font-bold text-teal-950 border border-slate-200">
+                      {subnivel !== 'Básica Elemental' ? d.equiv70.toFixed(2) : '-'}
+                    </td>
 
                     {/* PROYECTO INTERDISCIPLINAR */}
                     <td className="p-1 text-center bg-indigo-50/20 border border-slate-200">
@@ -968,9 +1513,20 @@ export default function RegistroCalificacionesPage() {
                       />
                     </td>
 
+                    {/* PROMEDIO SUMATIVO SOBRE 10 */}
+                    <td className="p-2 text-center bg-indigo-50/50 font-bold text-indigo-900 border border-slate-200">
+                      {d.tieneSumativas ? d.promSumativo10.toFixed(2) : '-'}
+                    </td>
+
+                    {/* EQUIVALENTE 30% */}
+                    <td className="p-2 text-center bg-indigo-100/40 font-bold text-indigo-950 border border-slate-200">
+                      {subnivel !== 'Básica Elemental' && d.tieneSumativas ? d.equiv30.toFixed(2) : '-'}
+                    </td>
+
+                    {/* PROMEDIO FINAL */}
                     <td className="p-2 text-center bg-slate-50 font-bold text-sm text-slate-900 border border-slate-200">
-                      <span className="block">{promFinal.toFixed(2)}</span>
-                      {!tieneSumativas && subnivel !== 'Básica Elemental' && promFinal > 0 && (
+                      <span className="block">{d.promFinal.toFixed(2)}</span>
+                      {!d.tieneSumativas && subnivel !== 'Básica Elemental' && d.promFinal > 0 && (
                         <span className="text-[9px] font-semibold text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 inline-block">
                           Aporte 70%
                         </span>
@@ -986,6 +1542,30 @@ export default function RegistroCalificacionesPage() {
                 )
               })}
             </tbody>
+
+            {/* PIE DE TABLA: PROMEDIO GENERAL DE LOS ESTUDIANTES */}
+            <tfoot>
+              <tr className="bg-indigo-50/70 border-t-2 border-[#4b4c99]/30">
+                <td
+                  colSpan={2 + Math.max(1, columnasOrdenadas.length) + 6}
+                  className="p-3 text-right font-bold uppercase text-[11px] text-[#4b4c99] tracking-wide border border-slate-200"
+                >
+                  Promedio General de los Estudiantes ({estudiantes.length})
+                </td>
+                <td className="p-3 text-center bg-indigo-100/80 font-extrabold text-sm text-[#4b4c99] border border-slate-200">
+                  {promedioGeneralCurso.toFixed(2)}
+                </td>
+                <td className="p-3 text-center bg-indigo-50/70 border border-slate-200">
+                  {promedioGeneralCurso > 0 ? (
+                    <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase ${escalaGeneralCurso.color} shadow-2xs inline-block`}>
+                      {escalaGeneralCurso.label}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 font-bold text-[10px]">-</span>
+                  )}
+                </td>
+              </tr>
+            </tfoot>
           </table>
         )}
       </div>

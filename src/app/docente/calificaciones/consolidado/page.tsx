@@ -9,6 +9,7 @@ export default function ConsolidadoAnualPage() {
 
   const [cargando, setCargando] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
+  const [generandoExcel, setGenerandoExcel] = useState(false)
   const [institucionId, setInstitucionId] = useState('')
   const [nombreInstitucion, setNombreInstitucion] = useState('UNIDAD EDUCATIVA')
   const [codigoAmie, setCodigoAmie] = useState('00H00000')
@@ -224,7 +225,7 @@ export default function ConsolidadoAnualPage() {
   // FUNCIÓN DE DESCARGA DIRECTA EN PDF PARA EL CONSOLIDADO ANUAL
   const generarPdfConsolidado = async () => {
     if (estudiantes.length === 0) {
-      alert('⚠ No hay estudiantes registrados para generar el consolidado.')
+      alert('No hay estudiantes registrados para generar el consolidado.')
       return
     }
 
@@ -233,7 +234,7 @@ export default function ConsolidadoAnualPage() {
       const { jsPDF } = await import('jspdf')
       const autoTable = (await import('jspdf-autotable')).default
 
-      const doc = new jsPDF('p', 'mm', 'a4') // Vertical
+      const doc = new jsPDF('p', 'mm', 'a4')
       const pageWidth = doc.internal.pageSize.getWidth()
 
       let logoBase64 = null
@@ -345,6 +346,327 @@ export default function ConsolidadoAnualPage() {
     }
   }
 
+  // FUNCIÓN DE DESCARGA EN EXCEL CON LOGO Y DISEÑO INSTITUCIONAL
+  const generarExcelConsolidado = async () => {
+    if (estudiantes.length === 0) {
+      alert('No hay estudiantes registrados para generar el consolidado en Excel.')
+      return
+    }
+
+    setGenerandoExcel(true)
+    try {
+      const ExcelJS = (await import('exceljs')).default
+      const workbook = new ExcelJS.Workbook()
+      workbook.creator = 'Educamet SGA'
+      workbook.created = new Date()
+
+      const ws = workbook.addWorksheet('Consolidado Anual', {
+        pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+      })
+
+      const totalCols = 9 // Nro, Cédula, Apellidos y Nombres, 1er, 2do, 3er, Prom Final, Calif Cualit, Observación
+
+      const bordeDelgado = {
+        top: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin' as const, color: { argb: 'FFCBD5E1' } }
+      }
+
+      // 1. ENCABEZADO INSTITUCIONAL (Filas 1 a 3)
+      ws.getRow(1).height = 24
+      ws.getRow(2).height = 18
+      ws.getRow(3).height = 20
+
+      ws.mergeCells(1, 1, 3, 2)
+      ws.mergeCells(1, 3, 1, totalCols)
+      ws.mergeCells(2, 3, 2, totalCols)
+      ws.mergeCells(3, 3, 3, totalCols)
+
+      ws.getCell(1, 3).value = (nombreInstitucion || 'UNIDAD EDUCATIVA').toUpperCase()
+      ws.getCell(1, 3).font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1E293B' } }
+      ws.getCell(1, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      ws.getCell(2, 3).value = `CÓDIGO AMIE: ${codigoAmie || '00H00000'}   •   AÑO LECTIVO: ${anioLectivoVigente || '2026-2027'}`
+      ws.getCell(2, 3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF4B4C99' } }
+      ws.getCell(2, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      ws.getCell(3, 3).value = 'CONSOLIDADO ANUAL DE RENDIMIENTO ACADÉMICO'
+      ws.getCell(3, 3).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } }
+      ws.getCell(3, 3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4B4C99' } }
+      ws.getCell(3, 3).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      for (let r = 1; r <= 3; r++) {
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = ws.getCell(r, c)
+          cell.border = bordeDelgado
+          if (r < 3) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }
+          }
+        }
+      }
+
+      if (institucionLogo) {
+        try {
+          const response = await fetch(institucionLogo)
+          if (response.ok) {
+            const arrayBuffer = await response.arrayBuffer()
+            const extLower = institucionLogo.toLowerCase()
+            const extension: 'png' | 'jpeg' = extLower.includes('.jpg') || extLower.includes('.jpeg') ? 'jpeg' : 'png'
+            const imageId = workbook.addImage({
+              buffer: arrayBuffer,
+              extension
+            })
+            ws.addImage(imageId, {
+              tl: { col: 0.35, row: 0.15 },
+              ext: { width: 64, height: 64 }
+            })
+          }
+        } catch (logoErr) {
+          console.warn('No se pudo incrustar el logo en Excel:', logoErr)
+        }
+      }
+
+      ws.getRow(4).height = 8
+
+      // 2. FICHA INFORMATIVA (Filas 5 a 7)
+      const datosFicha = [
+        { label1: 'ASIGNATURA:', val1: asignaturaSeleccionada, label2: 'GRADO / CURSO:', val2: gradoSeleccionado },
+        { label1: 'PARALELO:', val1: `${paraleloSeleccionado} (${jornadaSeleccionada})`, label2: 'DOCENTE:', val2: nombreDocente || 'N/D' },
+        { label1: 'AUTORIDAD:', val1: `${autoridadActual.nombre} (${autoridadActual.cargo})`, label2: 'ESTUDIANTES:', val2: `${estudiantes.length} Matriculados` }
+      ]
+
+      datosFicha.forEach((item, i) => {
+        const rowNum = 5 + i
+        ws.getRow(rowNum).height = 20
+
+        ws.mergeCells(rowNum, 1, rowNum, 2)
+        ws.getCell(rowNum, 1).value = item.label1
+        ws.getCell(rowNum, 1).font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF4B4C99' } }
+        ws.getCell(rowNum, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+
+        ws.mergeCells(rowNum, 3, rowNum, 5)
+        ws.getCell(rowNum, 3).value = item.val1
+        ws.getCell(rowNum, 3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        ws.mergeCells(rowNum, 6, rowNum, 7)
+        ws.getCell(rowNum, 6).value = item.label2
+        ws.getCell(rowNum, 6).font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF4B4C99' } }
+        ws.getCell(rowNum, 6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } }
+
+        ws.mergeCells(rowNum, 8, rowNum, 9)
+        ws.getCell(rowNum, 8).value = item.val2
+        ws.getCell(rowNum, 8).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = ws.getCell(rowNum, c)
+          cell.border = bordeDelgado
+          cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+        }
+      })
+
+      ws.getRow(8).height = 10
+
+      // 3. ENCABEZADOS DE LA TABLA DE CONSOLIDADO (Filas 9 y 10)
+      const rowTop = 9
+      const rowSub = 10
+      ws.getRow(rowTop).height = 24
+      ws.getRow(rowSub).height = 22
+
+      ws.mergeCells(rowTop, 1, rowSub, 1)
+      ws.getCell(rowTop, 1).value = 'NRO'
+
+      ws.mergeCells(rowTop, 2, rowSub, 2)
+      ws.getCell(rowTop, 2).value = 'CÉDULA'
+
+      ws.mergeCells(rowTop, 3, rowSub, 3)
+      ws.getCell(rowTop, 3).value = 'APELLIDOS Y NOMBRES'
+
+      ws.getCell(rowTop, 4).value = '1ER'
+      ws.getCell(rowSub, 4).value = 'TRIMESTRE'
+
+      ws.getCell(rowTop, 5).value = '2DO'
+      ws.getCell(rowSub, 5).value = 'TRIMESTRE'
+
+      ws.getCell(rowTop, 6).value = '3ER'
+      ws.getCell(rowSub, 6).value = 'TRIMESTRE'
+
+      ws.mergeCells(rowTop, 7, rowSub, 7)
+      ws.getCell(rowTop, 7).value = 'PROMEDIO\nFINAL'
+
+      ws.mergeCells(rowTop, 8, rowSub, 8)
+      ws.getCell(rowTop, 8).value = 'CALIF.\nCUALIT.'
+
+      ws.mergeCells(rowTop, 9, rowSub, 9)
+      ws.getCell(rowTop, 9).value = 'OBSERVACIÓN'
+
+      ;[1, 2, 3, 7, 8, 9].forEach((cIdx) => {
+        const cell = ws.getCell(rowTop, cIdx)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cIdx === 7 ? 'FF0F172A' : 'FF1E293B' } }
+        cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        ws.getCell(rowTop, cIdx).border = bordeDelgado
+        ws.getCell(rowSub, cIdx).border = bordeDelgado
+      })
+
+      const coloresTrim = [
+        { col: 4, topBg: 'FF4B4C99', subBg: 'FFEEF2FF', subText: 'FF313270' },
+        { col: 5, topBg: 'FF389186', subBg: 'FFF0FDFA', subText: 'FF115E59' },
+        { col: 6, topBg: 'FFD99B1E', subBg: 'FFFFFBEB', subText: 'FF92400E' }
+      ]
+
+      coloresTrim.forEach(({ col, topBg, subBg, subText }) => {
+        const cTop = ws.getCell(rowTop, col)
+        cTop.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: topBg } }
+        cTop.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } }
+        cTop.alignment = { vertical: 'middle', horizontal: 'center' }
+        cTop.border = bordeDelgado
+
+        const cSub = ws.getCell(rowSub, col)
+        cSub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: subBg } }
+        cSub.font = { name: 'Calibri', size: 8, bold: true, color: { argb: subText } }
+        cSub.alignment = { vertical: 'middle', horizontal: 'center' }
+        cSub.border = bordeDelgado
+      })
+
+      // 4. FILAS DE ESTUDIANTES (Desde Fila 11)
+      filasProcesadas.forEach(({ est, notas, valoresValidos, promedioFinal, cualitativa, esAprobado }, index) => {
+        const rowNum = 11 + index
+        const row = ws.getRow(rowNum)
+        row.height = 20
+        const esPar = index % 2 === 1
+        const bgFila = esPar ? 'FFF8FAFC' : 'FFFFFFFF'
+
+        row.getCell(1).value = index + 1
+        row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
+        row.getCell(1).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF64748B' } }
+
+        row.getCell(2).value = est.cedula || 'S/N'
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
+        row.getCell(2).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF475569' } }
+
+        row.getCell(3).value = `${est.apellidos} ${est.nombres}`.toUpperCase()
+        row.getCell(3).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+        row.getCell(3).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+
+        const trimestres = [
+          { col: 4, val: notas.t1, bg: 'FFEEF2FF' },
+          { col: 5, val: notas.t2, bg: 'FFF0FDFA' },
+          { col: 6, val: notas.t3, bg: 'FFFFFBEB' }
+        ]
+
+        trimestres.forEach(({ col, val, bg }) => {
+          const cell = row.getCell(col)
+          if (val !== null) {
+            cell.value = Number(val.toFixed(2))
+            cell.numFmt = '0.00'
+          } else {
+            cell.value = ''
+          }
+          cell.alignment = { vertical: 'middle', horizontal: 'center' }
+          cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF1E293B' } }
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } }
+        })
+
+        const cellProm = row.getCell(7)
+        if (valoresValidos.length > 0) {
+          cellProm.value = Number(promedioFinal.toFixed(2))
+          cellProm.numFmt = '0.00'
+        } else {
+          cellProm.value = ''
+        }
+        cellProm.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellProm.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+        cellProm.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } }
+
+        const cellCuali = row.getCell(8)
+        cellCuali.value = valoresValidos.length > 0 ? cualitativa : ''
+        cellCuali.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellCuali.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } }
+
+        const cellObs = row.getCell(9)
+        cellObs.value = valoresValidos.length === 0 ? '' : esAprobado ? 'APROBADO' : 'SUPLETORIO'
+        cellObs.alignment = { vertical: 'middle', horizontal: 'center' }
+        cellObs.font = {
+          name: 'Calibri',
+          size: 9,
+          bold: true,
+          color: { argb: valoresValidos.length === 0 ? 'FF94A3B8' : esAprobado ? 'FF4B4C99' : 'FFBE123C' }
+        }
+        cellObs.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: valoresValidos.length === 0 ? 'FFF8FAFC' : esAprobado ? 'FFEEF2FF' : 'FFFFE4E6' }
+        }
+
+        for (let c = 1; c <= totalCols; c++) {
+          const cell = row.getCell(c)
+          cell.border = bordeDelgado
+          if ([1, 2, 3, 8].includes(c)) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgFila } }
+          }
+        }
+      })
+
+      // 5. FIRMAS DE RESPONSABILIDAD AL PIE
+      const filaFirma = 13 + filasProcesadas.length
+      ws.mergeCells(filaFirma, 2, filaFirma, 4)
+      ws.getCell(filaFirma, 2).value = '________________________________________'
+      ws.getCell(filaFirma, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 1, 2, filaFirma + 1, 4)
+      ws.getCell(filaFirma + 1, 2).value = (nombreDocente || 'DOCENTE RESPONSABLE').toUpperCase()
+      ws.getCell(filaFirma + 1, 2).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+      ws.getCell(filaFirma + 1, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 2, 2, filaFirma + 2, 4)
+      ws.getCell(filaFirma + 2, 2).value = 'DOCENTE DE LA ASIGNATURA'
+      ws.getCell(filaFirma + 2, 2).font = { name: 'Calibri', size: 8.5, color: { argb: 'FF64748B' } }
+      ws.getCell(filaFirma + 2, 2).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma, 6, filaFirma, 9)
+      ws.getCell(filaFirma, 6).value = '________________________________________'
+      ws.getCell(filaFirma, 6).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 1, 6, filaFirma + 1, 9)
+      ws.getCell(filaFirma + 1, 6).value = autoridadActual.nombre
+      ws.getCell(filaFirma + 1, 6).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } }
+      ws.getCell(filaFirma + 1, 6).alignment = { horizontal: 'center' }
+
+      ws.mergeCells(filaFirma + 2, 6, filaFirma + 2, 9)
+      ws.getCell(filaFirma + 2, 6).value = autoridadActual.cargo
+      ws.getCell(filaFirma + 2, 6).font = { name: 'Calibri', size: 8.5, color: { argb: 'FF64748B' } }
+      ws.getCell(filaFirma + 2, 6).alignment = { horizontal: 'center' }
+
+      // Anchos de columna
+      ws.getColumn(1).width = 6
+      ws.getColumn(2).width = 16
+      ws.getColumn(3).width = 36
+      ws.getColumn(4).width = 14
+      ws.getColumn(5).width = 14
+      ws.getColumn(6).width = 14
+      ws.getColumn(7).width = 16
+      ws.getColumn(8).width = 14
+      ws.getColumn(9).width = 18
+
+      const buffer = await workbook.xlsx.writeBuffer()
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      })
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `Consolidado-${gradoSeleccionado}-${asignaturaSeleccionada}.xlsx`.replace(/\s+/g, '-').toUpperCase()
+      a.click()
+      window.URL.revokeObjectURL(url)
+    } catch (e: any) {
+      console.error(e)
+      alert('Error al generar el Excel del consolidado: ' + e.message)
+    } finally {
+      setGenerandoExcel(false)
+    }
+  }
+
   if (cargando) {
     return (
       <div className="flex h-full min-h-[60vh] items-center justify-center font-sans">
@@ -439,6 +761,18 @@ export default function ConsolidadoAnualPage() {
             </select>
           </div>
 
+          {/* BOTÓN DESCARGAR CONSOLIDADO EXCEL */}
+          <button
+            onClick={generarExcelConsolidado}
+            disabled={generandoExcel || estudiantes.length === 0 || !anioLectivoVigente}
+            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            {generandoExcel ? 'Generando Excel...' : 'Descargar Consolidado Excel'}
+          </button>
+
           {/* BOTÓN DESCARGAR CONSOLIDADO PDF */}
           <button
             onClick={generarPdfConsolidado}
@@ -446,7 +780,10 @@ export default function ConsolidadoAnualPage() {
             style={{ backgroundColor: '#45b3a5', color: '#0f2925' }}
             className="px-5 py-2.5 font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
           >
-            <span>📥</span> {generandoPdf ? 'Generando PDF...' : 'Descargar Consolidado PDF'}
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+            </svg>
+            {generandoPdf ? 'Generando PDF...' : 'Descargar Consolidado PDF'}
           </button>
           
           <button
@@ -462,9 +799,12 @@ export default function ConsolidadoAnualPage() {
       {!anioLectivoVigente && (
         <div 
           style={{ backgroundColor: 'rgba(246, 195, 88, 0.1)', borderColor: 'rgba(246, 195, 88, 0.4)', color: '#855d11' }}
-          className="border p-4 rounded-2xl text-xs font-bold shadow-2xs"
+          className="border p-4 rounded-2xl text-xs font-bold shadow-2xs flex items-center gap-2.5"
         >
-          ⚠️ La Dirección aún no ha aperturado ni establecido un año lectivo activo en el sistema. Por favor, solicite al rector que configure y active el periodo escolar.
+          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span>La Dirección aún no ha aperturado ni establecido un año lectivo activo en el sistema. Por favor, solicite al rector que configure y active el periodo escolar.</span>
         </div>
       )}
 

@@ -19,7 +19,7 @@ async function generarConIA(promptText: string, maxTokens = 9500): Promise<strin
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     {
       role: "system",
-      content: "Actúa como un Diseñador Curricular Senior y Especialista en Metodologías Activas (ABP), Ciclo ERCA y Diseño Universal para el Aprendizaje (DUA) del Ministerio de Educación de Ecuador. Tu misión es generar planificaciones microcurriculares de altísima calidad pedagógica, estrictamente contextualizadas y libres de repeticiones o clichés genéricos. En las sugerencias de inicio, incorpora regularmente dinámicas lúdicas de activación (pausas activas, retos mentales, acertijos o dinámicas vivenciales). REGLA DE FORMATO OBLIGATORIA PARA LAS ACTIVIDADES: Utiliza exclusivamente viñetas con guiones (-) para enlistar las actividades y pasos pedagógicos; jamás utilices numeración (1, 2, 3...). En cuanto al Diseño Universal para el Aprendizaje (DUA), incluye opcionalmente al inicio de las líneas los códigos o marcas visuales correspondientes (por ejemplo, indicadores de principios DUA) de forma que puedan ser interpretados o filtrados dinámicamente según la institución. REGLA DE EVALUACIÓN: Varía obligatoriamente las técnicas e instrumentos de evaluación en cada semana (no repitas siempre 'Observación sistemática' y 'Lista de cotejo'). Utiliza técnicas diversas como Análisis de producciones estudiantiles, Pruebas de ejecución, Portafolios, Diálogo reflexivo u Observación, combinadas con instrumentos adecuados como Rúbricas analíticas, Escalas descriptivas, Registros anecdóticos o Cuestionarios. PROHIBIDO usar frases vacías como 'Analizar el desafío...'. No cites códigos de Criterios (CE.) dentro de las actividades de aula; describe la acción real y empírica del estudiante. Responde ÚNICAMENTE en JSON válido sin bloques markdown ni texto introductorio."
+      content: "Actúa como un Diseñador Curricular Senior y Especialista en Metodologías Activas (ABP), Ciclo ERCA y Diseño Universal para el Aprendizaje (DUA) del Ministerio de Educación de Ecuador. Tu misión es generar planificaciones microcurriculares de altísima calidad pedagógica, estrictamente contextualizadas y libres de repeticiones o clichés genéricos. En las sugerencias de inicio, incorpora regularmente dinámicas lúdicas de activación (pausas activas, retos mentales, acertijos o dinámicas vivenciales). REGLA DE FORMATO OBLIGATORIA PARA LAS ACTIVIDADES: Utiliza exclusivamente viñetas con guiones (-) para enlistar las actividades y pasos pedagógicos; jamás utilices numeración (1, 2, 3...) ni subtítulos clasificatorios internos. En cuanto al Diseño Universal para el Aprendizaje (DUA), incluye al inicio de las líneas los códigos correspondientes (por ejemplo [DUA-1.1], [DUA-6.4], [DUA-8.3]) para su renderizado visual. REGLA DE EVALUACIÓN: Varía obligatoriamente las técnicas e instrumentos de evaluación en cada semana combinando técnicas complementarias (Análisis de desempeño, Coevaluación, Pruebas de ejecución, Portafolio, Diálogo reflexivo) con instrumentos idóneos (Escala descriptiva, Rúbrica sintética, Rúbrica analítica, Registro anecdótico). PROHIBIDO usar frases vacías como 'Analizar el desafío...'. No cites códigos de Criterios (CE.) dentro de las actividades de aula; describe la acción real y empírica del estudiante. Responde ÚNICAMENTE en JSON válido sin bloques markdown ni texto introductorio."
     },
     {
       role: "user",
@@ -29,7 +29,7 @@ async function generarConIA(promptText: string, maxTokens = 9500): Promise<strin
 
   if (process.env.DEEPSEEK_API_KEY) {
     try {
-      console.log('⚡ Solicitando generación pedagógica con DeepSeek...');
+      console.log('Solicitando generación pedagógica con DeepSeek...');
       const completion = await deepseek.chat.completions.create({
         model: "deepseek-chat",
         messages,
@@ -43,13 +43,13 @@ async function generarConIA(promptText: string, maxTokens = 9500): Promise<strin
         return contenido;
       }
     } catch (error: any) {
-      console.warn(`⚠️ DeepSeek falló (${error.message}). Conmutando a OpenAI Backup...`);
+      console.warn(`DeepSeek falló (${error.message}). Conmutando a OpenAI Backup...`);
     }
   }
 
   if (process.env.OPENAI_API_KEY) {
     try {
-      console.log('🚀 Ejecutando con OpenAI Backup (gpt-4o-mini)...');
+      console.log('Ejecutando con OpenAI Backup (gpt-4o-mini)...');
       const completion = await openai.chat.completions.create({
         model: "gpt-4o-mini",
         messages,
@@ -63,7 +63,7 @@ async function generarConIA(promptText: string, maxTokens = 9500): Promise<strin
         return contenido;
       }
     } catch (openaiError: any) {
-      console.error('❌ Error en OpenAI Backup:', openaiError);
+      console.error('Error en OpenAI Backup:', openaiError);
       throw new Error(`Error en OpenAI: ${openaiError.message}`);
     }
   }
@@ -76,6 +76,11 @@ function limpiarCodigoCurricular(texto: string): string {
   return texto
     .replace(/^(?:Ref\.\s*)?(?:I\.[A-Z]{1,4}|SC\.CE\.[A-Z]{1,4}|CE\.[A-Z]{1,4}|[A-Z]{1,4})\.\d+(?:\.[0-9a-z]+)*\.?\s*/i, '')
     .trim()
+}
+
+function sanitizarTextoEntrada(valor: unknown, maxLen = 4000): string {
+  if (typeof valor !== 'string') return ''
+  return valor.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '').trim().slice(0, maxLen)
 }
 
 // =========================================================================
@@ -354,11 +359,14 @@ export async function POST(req: Request) {
       institucion_id,
       anio_lectivo,
       estructuraTematicaPrevia,
-      bloquesManuales 
+      bloquesManuales,
+      tituloSiaUsuario,
+      descripcionSiaUsuario,
+      temasTrimestreUsuario
     } = body
 
-    const gradoFinal = grado || grado_curso || '8vo Grado EGB'
-    const semanasFinal = Number(numero_semanas || noSemanas || 2)
+    const gradoFinal = sanitizarTextoEntrada(grado || grado_curso || '8vo Grado EGB', 100)
+    const semanasFinal = Math.max(1, Math.min(12, Number(numero_semanas || noSemanas || 2)))
 
     // =========================================================================
     // 1. AUTOCOMPLETADO DE ESTRUCTURA DEL PROYECTO
@@ -493,16 +501,16 @@ ${desgloseCurricularDetallado}
 
 REGLAS PEDAGÓGICAS ESTRICTAS (ANTI-GENÉRICAS Y DUA):
 1. ACCIONES DE AULA VIVENCIALES Y TÉCNICAS:
-   - Prohibido iniciar actividades con frases vacías como: "Analizar el desafío...".
-   - No cites códigos curriculares dentro del texto de las actividades de aula; describe la acción real que realiza el estudiante.
-   - Utiliza exclusivamente viñetas con guiones (-) para enlistar las actividades.
+  - Prohibido iniciar actividades con frases vacías como: "Analizar el desafío...".
+  - No cites códigos curriculares dentro del texto de las actividades de aula; describe la acción real que realiza el estudiante.
+  - Utiliza exclusivamente viñetas con guiones (-) para enlistar las actividades.
 2. APORTE CURRICULAR EXPLÍCITO: En cada Indicador de Evaluación incluye el campo 'Aporte:', detallando cómo esa destreza sostiene técnicamente el producto final.
 3. FASES DEL PROYECTO (10 Días):
-   - Fase 1. Planificación (Semana 1)
-   - Fase 2. Organización e investigación (Semana 1)
-   - Fase 3. Ejecución e integración de saberes (Semana 2)
-   - Fase 4. Socialización, presentación y difusión (Semana 2)
-   - Fase 5. Evaluación, reflexión y metacognición
+  - Fase 1. Planificación (Semana 1)
+  - Fase 2. Organización e investigación (Semana 1)
+  - Fase 3. Ejecución e integración de saberes (Semana 2)
+  - Fase 4. Socialización, presentación y difusión (Semana 2)
+  - Fase 5. Evaluación, reflexión y metacognición
 
 Devuelve EXCLUSIVAMENTE este JSON válido:
 {
@@ -588,7 +596,7 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
         )
 
       } catch (errorIa: any) {
-        console.warn('⚠️ IA incompleta o timeout, aplicando contingencia blindada:', errorIa.message)
+        console.warn('IA incompleta o timeout, aplicando contingencia blindada:', errorIa.message)
       }
 
       if (docente_id && institucion_id) {
@@ -693,28 +701,28 @@ JSON exacto con arreglo "semanas" de ${totalSemanas} elementos:
       jsonText = await generarConIA(promptText, 11000)
 
     } else if (tipoModelo === 'secuencia_piloto_zona6') {
-      const bloques = bloquesManuales || []
-      
-      const listaDeclarativosDisponibles: string[] = []
-      const listaIndicadoresDisponibles: string[] = []
+      const bloques = Array.isArray(bloquesManuales) ? bloquesManuales : []
+      const totalSemanas = Math.max(1, Math.min(12, Number(noSemanas) || 7))
 
       const resumenBloques = bloques.map((b: any, idx: number) => {
+        const tieneSeleccionManual =
+          (Array.isArray(b.indicadoresSeleccionados) && b.indicadoresSeleccionados.length > 0) ||
+          (Array.isArray(b.declarativosSeleccionados) && b.declarativosSeleccionados.length > 0) ||
+          (Array.isArray(b.procedimentalesSeleccionados) && b.procedimentalesSeleccionados.length > 0) ||
+          (Array.isArray(b.actitudinalesSeleccionados) && b.actitudinalesSeleccionados.length > 0)
+
         const inds = b.indicadoresSeleccionados?.length > 0 ? b.indicadoresSeleccionados : (b.indicadoresDisponibles || [])
         const decs = b.declarativosSeleccionados?.length > 0 ? b.declarativosSeleccionados : (b.declarativosDisponibles || [])
         const procs = b.procedimentalesSeleccionados?.length > 0 ? b.procedimentalesSeleccionados : (b.procedimentalesDisponibles || [])
         const acts = b.actitudinalesSeleccionados?.length > 0 ? b.actitudinalesSeleccionados : (b.actitudinalesDisponibles || [])
 
-        decs.forEach((d: string) => { if (d && !listaDeclarativosDisponibles.includes(d)) listaDeclarativosDisponibles.push(d) })
-        inds.forEach((i: string) => { if (i && !listaIndicadoresDisponibles.includes(i)) listaIndicadoresDisponibles.push(i) })
-
-        return `Bloque #${idx + 1} (Competencia: "${b.competencia || 'General'}"):
-- Indicadores disponibles/seleccionados: ${inds.join(' | ') || 'N/A'}
-- Saberes Declarativos (TEMAS A DISTRIBUIR): ${decs.join(' | ') || 'N/A'}
+        return `Bloque #${idx + 1} (Competencia: "${sanitizarTextoEntrada(b.competencia || 'General', 800)}") — Modo: ${tieneSeleccionManual ? 'SELECCIÓN MANUAL DEL DOCENTE (Respetar exactamente los seleccionados y dosificarlos en las semanas)' : 'SOLO COMPETENCIA SELECCIONADA (Recortar y elegir los indicadores y saberes necesarios en orden secuencial del trimestre para cubrir exactamente ' + totalSemanas + ' semanas)'}:
+- Indicadores de evaluación: ${inds.join(' | ') || 'N/A'}
+- Saberes Declarativos (Base para el tema semanal): ${decs.join(' | ') || 'N/A'}
 - Saberes Procedimentales: ${procs.join(' | ') || 'N/A'}
 - Saberes Actitudinales: ${acts.join(' | ') || 'N/A'}`
       }).join('\n\n')
 
-      const totalSemanas = Number(noSemanas) || 7
       const esInglesPiloto = String(asignatura).toLowerCase().includes('inglés') || String(asignatura).toLowerCase().includes('ingles') || String(asignatura).toLowerCase().includes('english')
       const esLenguaPiloto = String(asignatura).toLowerCase().includes('lengua')
 
@@ -724,47 +732,107 @@ JSON exacto con arreglo "semanas" de ${totalSemanas} elementos:
         ? "REQUISITO OBLIGATORIO: Estructura las actividades en torno a las macrodestrezas de Lengua y Literatura." 
         : ""
 
-      promptText = `Eres especialista curricular del Ministerio de Educación de Ecuador (Secuencia Zona 6, DUA y metodología ERCA).
-Diseña una planificación microcurricular secuenciada cronológicamente de ${totalSemanas} semanas.
-- Asignatura: "${asignatura}" | Subnivel: "${subnivel}" | Grado: "${gradoFinal}" | Trimestre: "${trimestre}"
+      promptText = `Eres un Diseñador Curricular Senior y Especialista en Metodologías Activas, Ciclo ERCA y Diseño Universal para el Aprendizaje (DUA) del Ministerio de Educación de Ecuador (Secuencia Piloto Zona 6).
+
+Diseña una planificación microcurricular completa y secuenciada cronológicamente para exactamente ${totalSemanas} semanas.
+- Asignatura: "${sanitizarTextoEntrada(asignatura, 120)}" | Subnivel: "${sanitizarTextoEntrada(subnivel, 100)}" | Grado: "${gradoFinal}" | Trimestre: "${sanitizarTextoEntrada(trimestre, 80)}"
+${tituloSiaUsuario ? `- Título sugerido por el docente: "${sanitizarTextoEntrada(tituloSiaUsuario, 250)}"` : ''}
+${descripcionSiaUsuario ? `- Situación de aprendizaje aportada por el docente: "${sanitizarTextoEntrada(descripcionSiaUsuario, 1000)}"` : ''}
+${temasTrimestreUsuario ? `- Temas prioritarios indicados por el docente:\n${sanitizarTextoEntrada(temasTrimestreUsuario, 1000)}` : ''}
 ${instruccionEnfoque}
 
-CURRÍCULO BASE Y SABERES CARGADOS DESDE LA MATRIZ OFICIAL:
+CURRÍCULO BASE Y SABERES DISPONIBLES POR BLOQUE:
 ${resumenBloques}
 
-LISTA DE SABERES DECLARATIVOS (TEMAS OFICIALES A DESARROLLAR):
-${listaDeclarativosDisponibles.length > 0 ? listaDeclarativosDisponibles.map((t, i) => `${i + 1}.${t}`).join('\n') : 'Distribuir temas según la competencia seleccionada'}
+=============================================================================
+PASO 1: RECORTE Y DOSIFICACIÓN CURRICULAR POR SEMANA (${totalSemanas} SEMANAS)
+=============================================================================
+- Si el docente seleccionó ÚNICAMENTE las competencias (sin marcar saberes manuales): analiza la lista disponible, recorta y selecciona los indicadores y saberes (declarativos, procedimentales y actitudinales) estrictamente necesarios para impartir ${totalSemanas} semanas de clase, respetando el orden progresivo de complejidad en que se enseñan en el trimestre.
+- Si el docente seleccionó manualmente competencias, indicadores y saberes: respeta íntegramente los elementos elegidos y dosifícalos o adáptalos lógicamente a lo largo de las ${totalSemanas} semanas.
+- Para cada semana, define 'temaSemana' extrayendo directamente el núcleo temático concreto del saber declarativo asignado a esa semana (ejemplo: "Tablas de multiplicar del 1 y 2", sin códigos curriculares).
+- Devuelve también en cada semana los campos exactos 'competencia', 'indicador', 'declarativo', 'procedimental' y 'actitudinal' que corresponden específicamente a esa semana para alimentar el Formato Horizontal.
 
-REGLAS OBLIGATORIAS PARA CADA UNA DE LAS ${totalSemanas} SEMANAS:
-1. 'temaSemana': DEBE SER OBLIGATORIAMENTE un saber declarativo de la lista anterior.
-2. 'codigoIndicador': Asigna el código oficial exacto del indicador.
-3. ESTRICTO: NO utilices títulos separados como "Sugerencias para el inicio", "Sugerencias para el desarrollo" ni "Sugerencias para el cierre". La redacción debe ser fluida, continua y conectar los momentos pedagógicos (ERCA / DUA).
-4. Incorpora en las actividades de apertura dinámicas lúdicas de activación (retos, juegos breves o preguntas detonantes).
-5. Utiliza estrictamente viñetas con guiones (-) para enlistar las actividades; jamás uses numeración. Incluye opcionalmente códigos DUA (como [DUA-1.1]) para permitir su activación/desactivación en la interfaz.
-6. Varía obligatoriamente las técnicas e instrumentos de evaluación por semana (utiliza técnicas como Análisis de producciones, Pruebas de ejecución, Portafolio, Diálogo reflexivo y sus instrumentos correspondientes como Rúbricas, Escalas o Registros, evitando repetir siempre lista de cotejo u observación sistemática).
-7. Genera enlaces de videos con el formato exacto de búsqueda: https://www.youtube.com/results?search_query=... adaptado al tema de la semana.
+=============================================================================
+PASO 2: SITUACIÓN DE APRENDIZAJE TRIMESTRAL (SIA)
+=============================================================================
+- Redacta 'tituloSia' y 'descripcionSia' articulando de forma auténtica el contexto del aula con los saberes recortados para el trimestre (si el docente escribió una descripción base, enriquécela manteniendo su esencia).
+
+=============================================================================
+PASO 3: ESTRATEGIAS METODOLÓGICAS CON METODOLOGÍAS ACTIVAS, DUA Y ERCA
+=============================================================================
+REGLA DE FORMATO INQUEBRANTABLE:
+- Utiliza EXCLUSIVAMENTE viñetas con guiones (-) seguidas de etiqueta DUA [DUA-X.X] en cada línea.
+- PROHIBIDO escribir subtítulos clasificatorios dentro del texto de las actividades (NO escribas "Exploración:", "Reflexión:", "Conceptualización:", "Modelado:", "Aplicación:", "Reto graduado:", etc.). Escribe directamente la acción pedagógica activa del estudiante.
+
+En cada semana, estructura los tres momentos de la clase exactamente así:
+1. 'sugerenciasInicio' (4 viñetas directas, sin subtítulos):
+   - Primera viñeta: dinámica lúdica o reto vivencial de exploración vinculada al tema de la semana.
+   - Segunda viñeta: pregunta o situación problematizadora de reflexión sobre experiencias cotidianas.
+   - Tercera viñeta: construcción inicial de nociones o ideas previas compartidas en grupo.
+   - Cuarta viñeta: micro-aplicación diagnóstica (trabajo individual, colaborativo, grupal o lección breve según la situación de aprendizaje).
+2. 'sugerenciasDesarrollo' (3 viñetas directas, sin subtítulos):
+   - Primera viñeta: modelado docente y sistematización conceptual rigurosa con apoyo visual/concreto.
+   - Segunda viñeta: práctica guiada y autónoma mediante opciones flexibles de expresión y representación (evidencia flexible).
+   - Tercera viñeta: consolidación y evaluación formativa mediante un reto graduado por niveles de complejidad.
+3. 'sugerenciasCierre' (4 viñetas directas, sin subtítulos):
+   - Primera viñeta: contraste entre la experiencia/reflexión inicial y los hallazgos alcanzados en la clase.
+   - Segunda viñeta: síntesis colectiva de la regla, concepto o procedimiento clave aprendido.
+   - Tercera viñeta: demostración práctica rápida de aplicación en un ejercicio o caso nuevo.
+   - Cuarta viñeta: cierre metacognitivo (qué aprendí, cómo lo aprendí y para qué me sirve) y transferencia a la vida diaria.
+
+=============================================================================
+PASO 4: RECURSOS DIDÁCTICOS Y REGLA ZERO-HALLUCINATION (MINEDUC)
+=============================================================================
+En el campo 'recursos' de cada semana:
+1. Incluye una sugerencia de video usando EXCLUSIVAMENTE el formato de búsqueda de YouTube:
+   Video de apoyo sobre [tema]
+   elaborado por el docente
+   https://www.youtube.com/results?search_query=palabras+clave+del+tema
+2. Clasifica cada recurso adicional obligatoriamente en una de estas tres categorías de origen:
+   - "elaborado por el docente" (material impreso, tarjetas, fichas, cintas, maquetas).
+   - "disponible en el aula" (material concreto, manipulativos, objetos cotidianos, pizarra).
+   - "MINEDUC" (recursos digitales o textos escolares oficiales).
+3. Entrega CADA recurso siguiendo exactamente esta estructura de 3 líneas (sin viñetas ni texto adicional entre las 3 líneas, separando cada recurso con una línea en blanco):
+[Nombre exacto del recurso]
+[elaborado por el docente | disponible en el aula | MINEDUC]
+[URL exacta si es MINEDUC verificada en recursos.educacion.gob.ec/red/, o dejar en blanco si es de docente/aula]
+4. PROHIBICIÓN DE INVENCIÓN DE ENLACES (ZERO-HALLUCINATION RULE):
+   - Para los recursos "MINEDUC", busca exclusivamente en el portal oficial recursos.educacion.gob.ec/red/ recursos reales y vigentes acordes al tema y grado.
+   - NO inventes URLs ni construyas enlaces ficticios. Si no tienes certeza de una URL verificable en recursos.educacion.gob.ec/red/ para esa destreza, escribe en la tercera línea "No verificado en repositorio" o cita únicamente el título oficial del texto escolar del MINEDUC (ej. Texto de Matemática ${gradoFinal} - Mineduc) dejando la tercera línea en blanco, y NO menciones fichas digitales de ese portal en las estrategias. Si sí es pertinente usar el recurso oficial o material concreto, intégralo orgánicamente en una de las actividades.
+
+=============================================================================
+PASO 5: TÉCNICAS E INSTRUMENTOS DE EVALUACIÓN ARTICULADOS AL DUA
+=============================================================================
+En 'tecnica' e 'instrumento' de cada semana:
+- Selecciona las técnicas e instrumentos que mejor se adapten al objetivo, al indicador de evaluación y a los saberes de esa semana, variándolos semana a semana.
+- Combina técnicas complementarias (ej. "Análisis de desempeño y Coevaluación", "Prueba de ejecución", "Portafolio y Observación sistemática", "Diálogo reflexivo") con instrumentos idóneos (ej. "Escala descriptiva y Rúbrica sintética", "Rúbrica analítica", "Registro anecdótico", "Lista de cotejo graduada"), articulando explícitamente el seguimiento de avances (Pauta DUA 6.4) y la colaboración entre pares (Pauta DUA 8.3).
 
 Devuelve EXCLUSIVAMENTE este JSON válido:
 {
-  "tituloSia": "Título llamativo para la situación de aprendizaje trimestral",
-  "descripcionSia": "Descripción contextualizada del trimestre",
-  "asignaturasConexion": "Conexión interdisciplinar sugerida",
+  "tituloSia": "Título contextualizado de la situación de aprendizaje trimestral",
+  "descripcionSia": "Descripción narrativa contextualizada del trimestre",
+  "asignaturasConexion": "Asignaturas y ejes transversales conectados",
   "semanas": [
     {
       "numero": 1,
-      "temaSemana": "Nombre del Saber Declarativo concreto a impartir",
+      "temaSemana": "Tema concreto extraído del saber declarativo",
+      "competencia": "Competencia específica correspondiente a esta semana",
       "codigoIndicador": "I.M.2.1.1",
-      "sugerenciasInicio": "- [DUA-1.1] Dinámica lúdica rompehielos... \n- [DUA-1.2] Activación de experiencias previas...",
-      "sugerenciasDesarrollo": "- [DUA-2.1] Desarrollo metodológico ERCA con andamiaje DUA... \n- [DUA-3.1] Modelado docente...",
-      "sugerenciasCierre": "- [DUA-5.1] Consolidación, verificación práctica y metacognición...",
-      "recursos": "- Video recomendado: [Buscar en YouTube](https://www.youtube.com/results?search_query=tema+semana) \n - Material concreto y fichas de trabajo",
-      "tecnica": "Variar técnica pedagógica según la semana",
-      "instrumento": "Variar instrumento de evaluación según la técnica"
+      "indicador": "I.M.2.1.1 - Descripción completa del indicador de evaluación de esta semana",
+      "declarativo": "Saber declarativo específico recortado para esta semana",
+      "procedimental": "Saber procedimental específico recortado para esta semana",
+      "actitudinal": "Saber actitudinal específico recortado para esta semana",
+      "sugerenciasInicio": "- [DUA-1.1] ...\n- [DUA-3.1] ...\n- [DUA-2.1] ...\n- [DUA-8.3] ...",
+      "sugerenciasDesarrollo": "- [DUA-1.2] ...\n- [DUA-5.2] ...\n- [DUA-6.4] ...",
+      "sugerenciasCierre": "- [DUA-3.3] ...\n- [DUA-2.2] ...\n- [DUA-4.1] ...\n- [DUA-9.3] ...",
+      "recursos": "Video educativo sobre ...\nelaborado por el docente\nhttps://www.youtube.com/results?search_query=...\n\nTarjetas manipulativas y fichas de trabajo\nelaborado por el docente\n\n\nTexto oficial de ${asignatura} ${gradoFinal} - Mineduc\nMINEDUC\n",
+      "tecnica": "Análisis de desempeño y Coevaluación",
+      "instrumento": "Escala descriptiva (Pauta DUA 6.4) y Rúbrica sintética en parejas (Pauta DUA 8.3)"
     }
   ]
 }`
 
-      jsonText = await generarConIA(promptText, 11000)
+      jsonText = await generarConIA(promptText, 12000)
 
     } else if (tipoModelo === 'secuencia_inicial_preparatoria') {
       // (Se mantiene la estructura existente)

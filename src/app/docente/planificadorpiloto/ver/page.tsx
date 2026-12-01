@@ -7,7 +7,6 @@ import Link from 'next/link'
 
 type TipoSaber = 'indicadores' | 'declarativos' | 'procedimentales' | 'actitudinales'
 
-// Componente Visual de Indicador DUA (3 Cajas: Verde, Morado, Azul según norma institucional)
 function DuaBoxIndicator({ principios, activo }: { principios: number[]; activo: boolean }) {
   if (!activo) return null
   return (
@@ -28,16 +27,15 @@ export default function VerPlanificacionPage() {
   const [plan, setPlan] = useState<any>(null)
   const [docente, setDocente] = useState<any>(null)
   const [institucion, setInstitucion] = useState<any>(null)
+  const [usuarioActualId, setUsuarioActualId] = useState<string>('')
   const [cargando, setCargando] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
   const [guardandoCambios, setGuardandoCambios] = useState(false)
 
-  // Selector entre las 3 pestañas
   const [formatoActivo, setFormatoActivo] = useState<'oficial' | 'actualizado' | 'horizontal'>(
     formatoURL === 'horizontal' ? 'horizontal' : formatoURL === 'actualizado' ? 'actualizado' : 'oficial'
   )
 
-  // Interruptor para activar o desactivar los códigos e indicadores DUA institucionales
   const [mostrarDua, setMostrarDua] = useState(true)
 
   const [editando, setEditando] = useState(false)
@@ -51,18 +49,28 @@ export default function VerPlanificacionPage() {
   useEffect(() => {
     if (planId) {
       cargarPlanificacion()
+    } else {
+      setCargando(false)
     }
   }, [planId])
 
   const cargarPlanificacion = async () => {
     try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) {
+        router.push('/')
+        return
+      }
+      setUsuarioActualId(user.id)
+
       const { data: planData, error } = await supabase
         .from('planificaciones_microcurriculares')
         .select('*')
         .eq('id', planId)
+        .eq('docente_id', user.id)
         .maybeSingle()
 
-      if (error || !planData) throw error || new Error('No se encontró el plan')
+      if (error || !planData) throw error || new Error('No se encontró el plan o no tienes permisos para verlo.')
       setPlan(planData)
 
       setTituloSia(planData.titulo_sia || '')
@@ -72,17 +80,15 @@ export default function VerPlanificacionPage() {
       setBloquesCompetencias(planData.bloques_competencias || [])
       setSemanas(planData.semanas || [])
 
-      if (planData?.docente_id) {
-        const { data: docData } = await supabase
-          .from('docentes')
-          .select('*, instituciones(*)')
-          .eq('id', planData.docente_id)
-          .maybeSingle()
+      const { data: docData } = await supabase
+        .from('docentes')
+        .select('*, instituciones(*)')
+        .eq('id', user.id)
+        .maybeSingle()
 
-        if (docData) {
-          setDocente(docData)
-          setInstitucion(docData.institutions || docData.instituciones)
-        }
+      if (docData) {
+        setDocente(docData)
+        setInstitucion(docData.institutions || docData.instituciones)
       }
     } catch (e) {
       console.error('Error al cargar la planificación:', e)
@@ -104,29 +110,65 @@ export default function VerPlanificacionPage() {
   }
 
   const unirSaberes = (tipo: TipoSaber, separador: string) => {
+    const claveSemanal =
+      tipo === 'indicadores'
+        ? 'indicador'
+        : tipo === 'declarativos'
+        ? 'declarativo'
+        : tipo === 'procedimentales'
+        ? 'procedimental'
+        : 'actitudinal'
+
+    const desdeSemanas = semanas.map((s: any) => s?.[claveSemanal]).filter(Boolean)
+    if (desdeSemanas.length > 0) {
+      return Array.from(new Set(desdeSemanas)).join(separador)
+    }
+
     const todos = bloquesCompetencias.flatMap((b: any) => obtenerValores(b, tipo))
     const unicos = Array.from(new Set(todos.filter(Boolean)))
     return unicos.length > 0 ? unicos.join(separador) : 'N/A'
   }
 
   const obtenerElementoSemanal = (tipo: TipoSaber, sIdx: number): string => {
+    const sem = semanas[sIdx]
+    const claveSemanal =
+      tipo === 'indicadores'
+        ? 'indicador'
+        : tipo === 'declarativos'
+        ? 'declarativo'
+        : tipo === 'procedimentales'
+        ? 'procedimental'
+        : 'actitudinal'
+
+    if (sem && typeof sem[claveSemanal] === 'string' && sem[claveSemanal].trim().length > 0) {
+      return sem[claveSemanal].trim()
+    }
+
     const todos = bloquesCompetencias.flatMap((b: any) => obtenerValores(b, tipo)).filter(Boolean)
     if (todos.length === 0) return 'N/A'
     return todos[sIdx % todos.length]
   }
 
   const obtenerCompetenciaSemanal = (sIdx: number): string => {
+    const sem = semanas[sIdx]
+    if (sem && typeof sem.competencia === 'string' && sem.competencia.trim().length > 0) {
+      return sem.competencia.trim()
+    }
     if (bloquesCompetencias.length === 0) return competenciaEspecifica || 'N/A'
     const b = bloquesCompetencias[sIdx % bloquesCompetencias.length]
     return b.competencia || competenciaEspecifica || 'N/A'
   }
 
   const obtenerIndicadorSemanal = (sem: any, sIdx: number): string => {
-    const codigo = sem.codigoIndicador || sem.indicador || ''
+    const codigo = sem.codigoIndicador || ''
+    const descDesdeSemana = typeof sem.indicador === 'string' ? sem.indicador.trim() : ''
     const descDesdeBloque = obtenerElementoSemanal('indicadores', sIdx)
 
-    if (sem.indicador && sem.indicador.length > 15) {
-      return sem.indicador
+    if (descDesdeSemana.length > 15) {
+      if (codigo && !descDesdeSemana.includes(codigo)) {
+        return `${codigo} - ${descDesdeSemana}`
+      }
+      return descDesdeSemana
     }
     if (descDesdeBloque && descDesdeBloque !== 'N/A') {
       if (codigo && !descDesdeBloque.includes(codigo)) {
@@ -134,10 +176,9 @@ export default function VerPlanificacionPage() {
       }
       return descDesdeBloque
     }
-    return codigo || 'Indicador de evaluación oficial'
+    return codigo || descDesdeSemana || 'Indicador de evaluación oficial'
   }
 
-  // Procesa el texto de las actividades en pantalla: limpia etiquetas [DUA-X.X] y añade las cajas visuales DUA
   const renderizarTextoConDua = (texto: string) => {
     if (!texto) return null
     return texto.split('\n').map((linea, idx) => {
@@ -160,10 +201,10 @@ export default function VerPlanificacionPage() {
         principios = [(idx % 3) + 1]
       }
 
-      let textoFinal = lineaLimpia.replace(/\[DUA-[\d\.]+\]/g, '').trim()
+      const textoFinal = lineaLimpia.replace(/\[DUA-[\d\.]+\]/g, '').trim()
 
       return (
-        <div key={idx} className="flex items-start gap-1.5 my-1 text-[9.5pt] leading-relaxed break-words overflow-hidden" style={{ wordBreak: 'break-all', overflowWrap: 'break-word' }}>
+        <div key={idx} className="flex items-start gap-1.5 my-1 text-[9.5pt] leading-relaxed break-words overflow-hidden" style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}>
           <DuaBoxIndicator principios={principios} activo={mostrarDua} />
           <span className="flex-1">{textoFinal.startsWith('-') ? textoFinal : `- ${textoFinal}`}</span>
         </div>
@@ -171,7 +212,52 @@ export default function VerPlanificacionPage() {
     })
   }
 
+  const renderizarRecursosEstructurados = (recursosTexto: string) => {
+    if (!recursosTexto) return 'Materiales del aula'
+    const bloques = recursosTexto.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean)
+
+    return (
+      <div className="space-y-2">
+        {bloques.map((bloque, i) => {
+          const lineas = bloque.split('\n').map(l => l.trim()).filter(Boolean)
+          if (lineas.length >= 2 && ['elaborado por el docente', 'disponible en el aula', 'mineduc'].includes(lineas[1].toLowerCase())) {
+            const nombre = lineas[0]
+            const origen = lineas[1]
+            const enlace = lineas[2] || ''
+            const esUrlValida = enlace.startsWith('http://') || enlace.startsWith('https://')
+
+            return (
+              <div key={i} className="border-b border-slate-200/80 pb-1.5 last:border-b-0 last:pb-0">
+                <p className="font-bold text-slate-900 leading-snug">{nombre}</p>
+                <p className="text-[8pt] uppercase font-semibold text-slate-600">{origen}</p>
+                {esUrlValida ? (
+                  <a
+                    href={enlace}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[8pt] text-[#4b4c99] underline break-all block"
+                  >
+                    {enlace}
+                  </a>
+                ) : enlace ? (
+                  <p className="text-[8pt] text-slate-500 italic">{enlace}</p>
+                ) : null}
+              </div>
+            )
+          }
+
+          return (
+            <p key={i} className="whitespace-pre-wrap leading-snug">
+              {bloque}
+            </p>
+          )
+        })}
+      </div>
+    )
+  }
+
   const guardarCambiosDirectos = async () => {
+    if (!planId || !usuarioActualId) return
     setGuardandoCambios(true)
     try {
       const datosActualizados = {
@@ -187,12 +273,13 @@ export default function VerPlanificacionPage() {
         .from('planificaciones_microcurriculares')
         .update(datosActualizados)
         .eq('id', planId)
+        .eq('docente_id', usuarioActualId)
 
       if (error) throw error
 
       setPlan({ ...plan, ...datosActualizados })
       setEditando(false)
-      alert('¡Cambios guardados con éxito!')
+      alert('Cambios guardados con éxito.')
     } catch (e: any) {
       alert('Error al guardar cambios: ' + e.message)
     } finally {
@@ -200,7 +287,6 @@ export default function VerPlanificacionPage() {
     }
   }
 
-  // Descarga Word de la pestaña activa manteniendo la estructura HTML exacta y acoplada a los márgenes
   const generarWordOficial = async () => {
     try {
       const contenedor = document.getElementById('contenedor-imprimible')
@@ -224,7 +310,7 @@ export default function VerPlanificacionPage() {
             div.Section1 { page: Section1; width: 100%; }
             body { font-family: "Times New Roman", Times, serif; font-size: 9.5pt; color: #000; margin: 0; padding: 0; }
             table { width: 100% !important; border-collapse: collapse !important; margin-bottom: 10pt !important; table-layout: fixed !important; }
-            th, td { border: 0.75pt solid #000 !important; padding: 4pt !important; vertical-align: top !important; word-break: break-all !important; overflow: hidden !important; }
+            th, td { border: 0.75pt solid #000 !important; padding: 4pt !important; vertical-align: top !important; word-break: break-word !important; overflow: hidden !important; }
             span[class*="bg-"] { display: inline-block !important; width: 10px !important; height: 10px !important; border: 1px solid #000 !important; margin-right: 3px !important; }
           </style>
         </head>
@@ -251,7 +337,6 @@ export default function VerPlanificacionPage() {
     }
   }
 
-  // Descarga PDF con autoTable (100% robusto, sin errores y compatible con los semáforos DUA)
   const descargarPDFOficial = async () => {
     if (!plan) return
     setGenerandoPdf(true)
@@ -331,7 +416,7 @@ export default function VerPlanificacionPage() {
             obtenerElementoSemanal('actitudinales', sIdx),
             txtEstrategias,
             sem.recursos || 'Materiales del aula',
-            `Técnica: ${sem.tecnica || 'Observación'}\nInstrumento: ${sem.instrumento || 'Lista de cotejo'}`
+            `Técnica: ${sem.tecnica || 'Análisis de desempeño'}\nInstrumento: ${sem.instrumento || 'Escala descriptiva'}`
           ]
         })
 
@@ -369,8 +454,8 @@ export default function VerPlanificacionPage() {
               textLines.forEach((line: string, idx: number) => {
                 if (line.trim().startsWith('-')) {
                   const pNum = (idx % 3) + 1
-                  let xPos = cell.x + 2
-                  let yPos = currentY - 2.2
+                  const xPos = cell.x + 2
+                  const yPos = currentY - 2.2
 
                   for (let box = 1; box <= 3; box++) {
                     doc.setDrawColor(100, 100, 100)
@@ -379,12 +464,11 @@ export default function VerPlanificacionPage() {
                       if (box === 1) doc.setFillColor(85, 160, 85)
                       else if (box === 2) doc.setFillColor(107, 33, 168)
                       else doc.setFillColor(37, 99, 235)
-                      doc.rect(xPos, yPos, 2.2, 2.2, 'FD')
+                      doc.rect(xPos + (box - 1) * 2.5, yPos, 2.2, 2.2, 'FD')
                     } else {
                       doc.setFillColor(255, 255, 255)
-                      doc.rect(xPos, yPos, 2.2, 2.2, 'FD')
+                      doc.rect(xPos + (box - 1) * 2.5, yPos, 2.2, 2.2, 'FD')
                     }
-                    xPos += 2.5
                   }
                 }
                 currentY += 3.2
@@ -433,7 +517,7 @@ export default function VerPlanificacionPage() {
         const bodySemanas = semanas.map((sem: any) => [
           `Semana ${sem.numero} · ${sem.tema || sem.temaSemana || ''}\n\nInicio:\n${sem.inicio || 'S/N'}\n\nDesarrollo:\n${sem.desarrollo || 'S/N'}\n\nCierre:\n${sem.cierre || 'S/N'}`,
           sem.recursos || 'Materiales del aula',
-          `Técnica: ${sem.tecnica || 'Observación'}\nInstrumento: ${sem.instrumento || 'Lista de cotejo'}`
+          `Técnica: ${sem.tecnica || 'Análisis de desempeño'}\nInstrumento: ${sem.instrumento || 'Escala descriptiva'}`
         ])
 
         autoTable(doc, {
@@ -486,11 +570,10 @@ export default function VerPlanificacionPage() {
         {/* BARRA SUPERIOR DE ACCIONES Y PESTAÑAS DE FORMATO */}
         <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 flex justify-between items-center flex-wrap gap-4 print:hidden">
           <div className="flex items-center gap-4 flex-wrap">
-            <Link href="/docente/planificador" className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 font-bold transition">
-              ← Volver a la lista
+            <Link href="/docente/planificadorpiloto" className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 font-bold transition">
+              Volver a la lista
             </Link>
 
-            {/* Selector de Pestañas de Formato */}
             <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
               <button
                 onClick={() => setFormatoActivo('oficial')}
@@ -518,7 +601,6 @@ export default function VerPlanificacionPage() {
               </button>
             </div>
 
-            {/* Interruptor para Activar / Desactivar Códigos DUA */}
             <div className="flex items-center gap-2 bg-indigo-50/60 px-3 py-1.5 rounded-xl border border-indigo-100">
               <span className="text-[11px] font-bold text-indigo-900">Mostrar Indicadores DUA</span>
               <button
@@ -544,7 +626,7 @@ export default function VerPlanificacionPage() {
                   disabled={guardandoCambios}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 shadow-2xs"
                 >
-                  {guardandoCambios ? 'Guardando...' : '💾 Guardar Cambios'}
+                  {guardandoCambios ? 'Guardando...' : 'Guardar Cambios'}
                 </button>
                 <button
                   onClick={() => setEditando(false)}
@@ -558,7 +640,7 @@ export default function VerPlanificacionPage() {
                 onClick={() => setEditando(true)}
                 className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-2xs"
               >
-              Editar Secciones Directamente
+                Editar Secciones Directamente
               </button>
             )}
 
@@ -566,7 +648,7 @@ export default function VerPlanificacionPage() {
               onClick={generarWordOficial}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-2xl shadow-xs transition cursor-pointer"
             >
-            Descargar Word
+              Descargar Word
             </button>
 
             <button
@@ -575,7 +657,7 @@ export default function VerPlanificacionPage() {
               style={{ backgroundColor: '#4b4c99' }}
               className="px-4 py-2 text-white font-bold text-xs rounded-2xl shadow-xs transition cursor-pointer disabled:opacity-50"
             >
-              {generandoPdf ? 'Generando PDF...' : 'Descargar PDF (Horizontal)'}
+              {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
             </button>
           </div>
         </div>
@@ -584,14 +666,13 @@ export default function VerPlanificacionPage() {
         <div id="contenedor-imprimible">
           {formatoActivo === 'horizontal' ? (
             /* =========================================================================
-               ESTRUCTURA IDÉNTICA AL HTML: FORMATO HORIZONTAL (8 COLUMNAS Y SABERES POR SEMANA)
+               FORMATO HORIZONTAL (8 COLUMNAS Y SABERES RECORTADOS POR SEMANA)
                ========================================================================= */
             <div 
               className="bg-white rounded-3xl shadow-xl border border-slate-300 p-6 md:p-8 space-y-4 text-black text-[10.5pt]"
               style={{ fontFamily: '"Times New Roman", Times, serif', lineHeight: '1.18', width: '277mm', margin: '0 auto', wordBreak: 'break-word', overflowWrap: 'break-word' }}
             >
               
-              {/* TABLA 1: DATOS INFORMATIVOS Y SITUACIÓN DE APRENDIZAJE */}
               <table className="w-full border-collapse border border-black mb-4 table-fixed" style={{ tableLayout: 'fixed', wordBreak: 'break-word' }}>
                 <colgroup>
                   <col style={{ width: '25.4%' }} />
@@ -708,7 +789,7 @@ export default function VerPlanificacionPage() {
                 </tbody>
               </table>
 
-              {/* TABLA 2: MATRIZ CURRICULAR DE 8 COLUMNAS EXACTAS (COMPETENCIAS, SABERES POR SEMANA Y DUA) */}
+              {/* TABLA 2: MATRIZ CURRICULAR DE 8 COLUMNAS */}
               <table className="w-full border-collapse border border-black mb-4 table-fixed text-[9.5pt]" style={{ tableLayout: 'fixed', wordBreak: 'break-word' }}>
                 <colgroup>
                   <col style={{ width: '13%' }} />
@@ -757,41 +838,45 @@ export default function VerPlanificacionPage() {
 
                     return (
                       <tr key={sIdx} className="align-top">
-                        {/* 1. Competencia */}
                         <td className="border border-black p-1.5 text-justify break-words">
-                          {compFila}
+                          {editando ? (
+                            <textarea rows={3} value={sem.competencia ?? compFila} onChange={e => { const n = [...semanas]; n[sIdx].competencia = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
+                          ) : compFila}
                         </td>
 
-                        {/* 2. Indicador de Evaluación completo */}
                         <td className="border border-black p-1.5 text-justify break-words">
-                          {indFila}
+                          {editando ? (
+                            <textarea rows={3} value={sem.indicador ?? indFila} onChange={e => { const n = [...semanas]; n[sIdx].indicador = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
+                          ) : indFila}
                         </td>
 
-                        {/* 3. Saberes Declarativos propios */}
                         <td className="border border-black p-1.5 break-words">
-                          {decFila}
+                          {editando ? (
+                            <textarea rows={3} value={sem.declarativo ?? decFila} onChange={e => { const n = [...semanas]; n[sIdx].declarativo = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
+                          ) : decFila}
                         </td>
 
-                        {/* 4. Saberes Procedimentales propios */}
                         <td className="border border-black p-1.5 break-words">
-                          {procFila}
+                          {editando ? (
+                            <textarea rows={3} value={sem.procedimental ?? procFila} onChange={e => { const n = [...semanas]; n[sIdx].procedimental = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
+                          ) : procFila}
                         </td>
 
-                        {/* 5. Saberes Actitudinales propios */}
                         <td className="border border-black p-1.5 break-words">
-                          {actFila}
+                          {editando ? (
+                            <textarea rows={3} value={sem.actitudinal ?? actFila} onChange={e => { const n = [...semanas]; n[sIdx].actitudinal = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
+                          ) : actFila}
                         </td>
 
-                        {/* 6. Estrategias DUA con viñetas de guiones e iconos DUA interactivos */}
                         <td className="border border-black p-1.5 break-words">
                           <span className="font-bold text-center block mb-2 underline">
                             SEMANA {sem.numero} · {sem.tema || sem.temaSemana || `Tema ${sem.numero}`}
                           </span>
                           {editando ? (
                             <div className="space-y-1.5 text-xs">
-                              <textarea rows={2} value={sem.inicio} onChange={e => { const n = [...semanas]; n[sIdx].inicio = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Inicio" />
+                              <textarea rows={3} value={sem.inicio} onChange={e => { const n = [...semanas]; n[sIdx].inicio = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Inicio" />
                               <textarea rows={3} value={sem.desarrollo} onChange={e => { const n = [...semanas]; n[sIdx].desarrollo = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Desarrollo" />
-                              <textarea rows={2} value={sem.cierre} onChange={e => { const n = [...semanas]; n[sIdx].cierre = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Cierre" />
+                              <textarea rows={3} value={sem.cierre} onChange={e => { const n = [...semanas]; n[sIdx].cierre = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Cierre" />
                             </div>
                           ) : (
                             <div className="space-y-2 text-[9pt]">
@@ -811,16 +896,14 @@ export default function VerPlanificacionPage() {
                           )}
                         </td>
 
-                        {/* 7. Recursos */}
                         <td className="border border-black p-1.5 text-[8.5pt] break-words">
                           {editando ? (
-                            <textarea rows={3} value={sem.recursos} onChange={e => { const n = [...semanas]; n[sIdx].recursos = e.target.value; setSemanas(n); }} className="w-full p-1 border" />
+                            <textarea rows={4} value={sem.recursos} onChange={e => { const n = [...semanas]; n[sIdx].recursos = e.target.value; setSemanas(n); }} className="w-full p-1 border" />
                           ) : (
-                            sem.recursos || 'Materiales del aula'
+                            renderizarRecursosEstructurados(sem.recursos)
                           )}
                         </td>
 
-                        {/* 8. Técnicas e Instrumentos de Evaluación */}
                         <td className="border border-black p-1.5 text-[8.5pt] break-words">
                           {editando ? (
                             <div className="space-y-1">
@@ -829,8 +912,8 @@ export default function VerPlanificacionPage() {
                             </div>
                           ) : (
                             <>
-                              <p><strong>Técnica:</strong> {sem.tecnica || 'Observación sistemática'}</p>
-                              <p><strong>Instrumento:</strong> {sem.instrumento || 'Lista de cotejo'}</p>
+                              <p><strong>Técnica:</strong> {sem.tecnica || 'Análisis de desempeño'}</p>
+                              <p className="mt-1"><strong>Instrumento:</strong> {sem.instrumento || 'Escala descriptiva'}</p>
                             </>
                           )}
                         </td>
@@ -876,7 +959,7 @@ export default function VerPlanificacionPage() {
             </div>
           ) : (
             /* =========================================================================
-               VISTA ANTERIOR: PESTAÑAS 'OFICIAL' Y 'ACTUALIZADO'
+               PESTAÑAS 'OFICIAL' Y 'ACTUALIZADO'
                ========================================================================= */
             <div className="bg-white rounded-3xl shadow-xl border border-slate-300 p-6 md:p-10 space-y-6 text-slate-800 text-xs">
               
@@ -1008,17 +1091,19 @@ export default function VerPlanificacionPage() {
                     </tr>
 
                     {bloquesCompetencias && bloquesCompetencias.map((bloque: any, bIdx: number) => {
-                      const ind = obtenerValores(bloque, 'indicadores').join('\n') || 'N/A'
-                      const dec = obtenerValores(bloque, 'declarativos').join('\n') || 'N/A'
-                      const proc = obtenerValores(bloque, 'procedimentales').join('\n') || 'N/A'
-                      const act = obtenerValores(bloque, 'actitudinales').join('\n') || 'N/A'
+                      const ind = unirSaberes('indicadores', '\n')
+                      const dec = unirSaberes('declarativos', '\n')
+                      const proc = unirSaberes('procedimentales', '\n')
+                      const act = unirSaberes('actitudinales', '\n')
+
+                      if (bIdx > 0 && semanas.some((s: any) => s.declarativo)) return null
 
                       return (
                         <tr key={bIdx}>
-                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{ind}</td>
-                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{dec}</td>
-                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{proc}</td>
-                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{act}</td>
+                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{ind !== 'N/A' ? ind : (obtenerValores(bloque, 'indicadores').join('\n') || 'N/A')}</td>
+                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{dec !== 'N/A' ? dec : (obtenerValores(bloque, 'declarativos').join('\n') || 'N/A')}</td>
+                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{proc !== 'N/A' ? proc : (obtenerValores(bloque, 'procedimentales').join('\n') || 'N/A')}</td>
+                          <td className="border border-slate-500 p-2 whitespace-pre-wrap bg-white break-words">{act !== 'N/A' ? act : (obtenerValores(bloque, 'actitudinales').join('\n') || 'N/A')}</td>
                         </tr>
                       )
                     })}
@@ -1117,9 +1202,12 @@ export default function VerPlanificacionPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="border border-slate-500 p-2 bg-white break-words">{sem.recursos}</td>
                       <td className="border border-slate-500 p-2 bg-white break-words">
-                        Técnica: {sem.tecnica}<br/>Instrumento: {sem.instrumento}
+                        {renderizarRecursosEstructurados(sem.recursos)}
+                      </td>
+                      <td className="border border-slate-500 p-2 bg-white break-words">
+                        <strong>Técnica:</strong> {sem.tecnica}<br/>
+                        <strong>Instrumento:</strong> {sem.instrumento}
                       </td>
                     </tr>
                   ))}
