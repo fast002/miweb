@@ -834,8 +834,83 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
 
       jsonText = await generarConIA(promptText, 12000)
 
+
     } else if (tipoModelo === 'secuencia_inicial_preparatoria') {
       // (Se mantiene la estructura existente)
+    } else if (tipoModelo === 'multigrado_eje') {
+      promptText = `
+Actúa como Diseñador Curricular Senior del Ministerio de Educación de Ecuador (Currículo Priorizado con énfasis en competencias comunicacionales, matemáticas, digitales y socioemocionales).
+Genera una planificación MULTIGRADO por EJE TEMÁTICO:
+- Eje: "${ejeTematico || '1. El Yo y la Identidad'}"
+- Subnivel: "${subnivel || 'Básica Media'}"
+- Asignatura: "${asignatura || 'Lengua y Literatura'}"
+- Tema: "${tema || 'Comprensión textual'}"
+
+REGLAS OBLIGATORIAS DE CODIFICACIÓN Y METODOLOGÍA ACC (DUA + ERCA):
+1. "objetivos" y "objetivos_aprendizaje": Busca y redacta los Objetivos de Aprendizaje del Currículo Priorizado anteponiendo obligatoriamente su código oficial (ej. O.LL.3.1., O.M.3.2., O.CN.3.1., O.CS.3.1.).
+2. "destrezas" y "destrezas_criterios": Busca y redacta las Destrezas con Criterios de Desempeño del Currículo Priorizado anteponiendo obligatoriamente su código oficial correspondiente al subnivel (ej. LL.3.3.2., M.3.1.4., CN.3.1.3.).
+3. "indicadores" y "indicadores_evaluacion": Redacta los Indicadores de Evaluación con su código oficial (ej. I.LL.3.3.1., I.M.3.1.1.).
+4. "estrategias", "estrategias_metodologicas" y "grados[].orientaciones": Desarrolla actividades concretas estructuradas explícitamente bajo la secuencia ACC (**Anticipación**, **Construcción** y **Consolidación**) articulada con las pautas del **DUA** ([DUA-X.X]) y las 4 fases del **Ciclo ERCA** (Experiencia, Reflexión, Conceptualización y Aplicación), usando viñetas con guion (-).
+
+JSON exacto:
+{
+  "objetivos": "O.LL.3.1. Interactuar con diversas expresiones culturales...",
+  "objetivos_aprendizaje": "O.LL.3.1. Interactuar con diversas expresiones culturales...",
+  "destrezas": "LL.3.3.2. Comprender los contenidos implícitos de un texto...",
+  "destrezas_criterios": "LL.3.3.2. Comprender los contenidos implícitos de un texto...",
+  "indicadores": "I.LL.3.3.1. Establece relaciones explícitas...",
+  "indicadores_evaluacion": "I.LL.3.3.1. Establece relaciones explícitas...",
+  "estrategias": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ...",
+  "estrategias_metodologicas": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ...",
+  "grados": [
+    {
+      "grado": "5to Grado",
+      "destrezas": "LL.3.3.2. Comprender los contenidos implícitos de un texto...",
+      "indicadores": "I.LL.3.3.1. Establece relaciones explícitas entre los contenidos de dos o más textos...",
+      "orientaciones": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ..."
+    }
+  ],
+  "evaluacion": "Técnicas e instrumentos de evaluación formativa y sumativa...",
+  "actividades_evaluativas": "Técnicas e instrumentos de evaluación formativa y sumativa...",
+  "adaptaciones": "Estrategias DUA e inserciones curriculares..."
+}`
+      jsonText = await generarConIA(promptText, 4500)
+    } else {
+      promptText = `
+Actúa como Diseñador Curricular Senior del Ministerio de Educación de Ecuador (Currículo Priorizado con énfasis en competencias comunicacionales, matemáticas, digitales y socioemocionales).
+Genera una Planificación disciplinar trimestral completa:
+- Tema: "${tema || ''}"
+- Subnivel: "${subnivel || ''}"
+- Año / Grado: "${grado || ''}"
+- Asignatura: "${asignatura || ''}"
+
+REGLAS OBLIGATORIAS DE CODIFICACIÓN CURRICULAR Y ACC (DUA + ERCA):
+1. "objetivos" y "objetivos_aprendizaje": Busca en el Currículo Priorizado del Ministerio de Educación de Ecuador los Objetivos de Aprendizaje correspondientes al año/grado "${grado || ''}" y asignatura "${asignatura || ''}", escribiendo obligatoriamente su código oficial al inicio (ej. O.M.2.3., O.CN.2.4., O.LL.4.5., O.CS.3.2.).
+2. "destrezas" y "destrezas_criterios": Busca y redacta las Destrezas con Criterios de Desempeño oficiales del Currículo Priorizado correspondientes a ese año de básica/bachillerato y tema, incluyendo obligatoriamente su código oficial exacto (ej. M.2.1.24., CN.2.4.6., LL.4.4.1., CS.3.1.12.). No dejes este campo vacío.
+3. "indicadores" y "indicadores_evaluacion": Busca y redacta los Indicadores de Evaluación oficiales del Currículo Priorizado vinculados a esas destrezas, incluyendo obligatoriamente su código oficial exacto (ej. I.M.2.2.3., I.CN.2.9.1., I.LL.4.7.1., I.CS.3.2.1.).
+4. "estrategias" y "estrategias_metodologicas": Redacta actividades prácticas y detalladas organizadas obligatoriamente en los 3 momentos de la metodología **ACC (Anticipación, Construcción y Consolidación)** articulados con los principios del **DUA** ([DUA-X.X]) y el **Ciclo ERCA** (Experiencia, Reflexión, Conceptualización y Aplicación):
+   - **Anticipación (ERCA: Experiencia y Reflexión):** Dinámica lúdica o vivencial de activación y preguntas problematizadoras de saberes previos.
+   - **Construcción (ERCA: Conceptualización):** Modelado docente, análisis guiado, trabajo colaborativo y sistematización conceptual con múltiples formas de representación (DUA).
+   - **Consolidación (ERCA: Aplicación):** Transferencia práctica del aprendizaje mediante retos graduados, producciones estudiantiles y cierre metacognitivo (DUA).
+5. "recursos": Lista de materiales concretos, recursos digitales y textos escolares del MINEDUC.
+6. "evaluacion" y "actividades_evaluativas": Técnicas e instrumentos de evaluación variados y coherentes con el indicador.
+
+JSON exacto (rellena TODAS las claves sin excepción):
+{
+  "objetivos": "O.CN.2.4. Describir, dar ejemplos y aplicar hábitos de vida saludables...",
+  "objetivos_aprendizaje": "O.CN.2.4. Describir, dar ejemplos y aplicar hábitos de vida saludables...",
+  "destrezas": "CN.2.4.6. Indagar, mediante el uso de las TIC y otros recursos, sobre la influencia del Sol...",
+  "destrezas_criterios": "CN.2.4.6. Indagar, mediante el uso de las TIC y otros recursos, sobre la influencia del Sol...",
+  "indicadores": "I.CN.2.9.1. Propone actividades que los seres vivos pueden cumplir durante el día y la noche...",
+  "indicadores_evaluacion": "I.CN.2.9.1. Propone actividades que los seres vivos pueden cumplir durante el día y la noche...",
+  "estrategias": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1 / DUA-3.1]: Dinámica inicial de activación...\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1 / DUA-5.1]: Desarrollo conceptual y trabajo colaborativo...\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-6.4 / DUA-8.3]: Aplicación práctica y cierre metacognitivo...",
+  "estrategias_metodologicas": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1 / DUA-3.1]: Dinámica inicial de activación...\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1 / DUA-5.1]: Desarrollo conceptual y trabajo colaborativo...\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-6.4 / DUA-8.3]: Aplicación práctica y cierre metacognitivo...",
+  "recursos": "- Material concreto del aula\n- Texto del estudiante MINEDUC",
+  "evaluacion": "Técnica: Observación sistemática y Análisis de desempeño | Instrumento: Escala descriptiva y Rúbrica sintética",
+  "actividades_evaluativas": "Técnica: Observación sistemática y Análisis de desempeño | Instrumento: Escala descriptiva y Rúbrica sintética",
+  "adaptaciones": "Estrategias DUA y adaptaciones curriculares..."
+}`
+      jsonText = await generarConIA(promptText, 4500)
     }
 
     const jsonLimpio = jsonText.replace(/```json/g, '').replace(/```/g, '').trim()

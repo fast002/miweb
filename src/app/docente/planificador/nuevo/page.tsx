@@ -75,13 +75,13 @@ function FormularioPlanificacionContent() {
       return ['5to Grado EGB', '6to Grado EGB', '7mo Grado EGB']
     } else if (cursoSeleccionado.includes('8vo') || cursoSeleccionado.includes('9no') || cursoSeleccionado.includes('10mo') || cursoSeleccionado.includes('Superior')) {
       return ['8vo EGB', '9no EGB', '10mo EGB']
-    } else if (cursoSeleccionado.includes('BGU') || cursoSeleccionado.includes('BT')) {
+    } else if (cursoSeleccionado.includes('BGU') || cursoSeleccionado.includes('BT') || cursoSeleccionado.includes('Bachillerato')) {
       return ['1ro Curso', '2do Curso', '3ro Curso']
     }
     return ['Grado 1', 'Grado 2', 'Grado 3']
   }
 
-  const gradosActuales = obtenerGradosSubnivel(grado || '5to Grado EGB')
+  const gradosActuales = obtenerGradosSubnivel(grado || subnivel || '5to Grado EGB')
 
   const cargarDatosIniciales = async () => {
     try {
@@ -272,10 +272,10 @@ function FormularioPlanificacionContent() {
     setGenerandoIa(true)
     setMensaje({ tipo: 'info', texto: 'La IA está estructurando la planificación oficial en la matriz normada...' })
 
-    // PROMPT REFORZADO Y ADAPTADO PARA AMBOS MODELOS (EVITANDO CÓDIGOS CE. EN FAVOR DE DCD)
+    // PROMPT REFORZADO CON CÓDIGOS OFICIALES, ACC (ANTICIPACIÓN, CONSTRUCCIÓN, CONSOLIDACIÓN), DUA Y ERCA
     const promptSistemaPredeterminado = `
-Actúa como un experto metodólogo y docente del Ministerio de Educación de Ecuador. 
-Tu objetivo es generar una planificación microcurricular estructurada estrictamente bajo el formato normado y oficial ecuatoriano.
+Actúa como un experto metodólogo y Diseñador Curricular Senior del Ministerio de Educación de Ecuador (Currículo Priorizado con énfasis en competencias comunicacionales, matemáticas, digitales y socioemocionales). 
+Tu objetivo es generar una planificación microcurricular estructurada estrictamente bajo el formato normado oficial ecuatoriano.
 
 Recibirás los siguientes datos:
 - Modelo seleccionado: ${tipoModelo === 'multigrado_eje' ? 'Modelo 2: Multigrado por Ejes Temáticos' : 'Modelo 1: Trimestral Disciplinar'}
@@ -285,17 +285,43 @@ Recibirás los siguientes datos:
 - Asignatura: ${asignatura}
 - Eje temático: ${ejeTematico || 'N/A'}
 
-REGLA CRÍTICA E INQUEBRANTABLE SOBRE LOS CÓDIGOS:
-- Bajo ningún concepto incluyas Criterios de Evaluación (los códigos que empiezan con "CE.", por ejemplo: CE.M.2.1, CE.LL.4.8). 
-- Únicamente debes extraer y colocar **Destrezas con Criterio de Desempeño (DCD)** acompañadas de su código curricular oficial (por ejemplo: LL.4.5.1, M.2.1.2, CN.2.1.2). Esto aplica estrictamente para cualquier modelo seleccionado (incluyendo el Modelo Multigrado).
+REGLAS CRÍTICAS E INQUEBRANTABLE:
+1. CÓDIGOS CURRICULARES OFICIALES:
+   - Bajo ningún concepto incluyas Criterios de Evaluación (los códigos que empiezan con "CE.").
+   - Incluye obligatoriamente los códigos oficiales de Objetivos (ej: O.CN.2.4., O.LL.3.1.), Destrezas con Criterios de Desempeño - DCD (ej: CN.2.4.6., LL.3.3.2., M.2.1.24.) e Indicadores de Evaluación (ej: I.CN.2.9.1., I.LL.3.3.1.).
+2. METODOLOGÍAS ACTIVAS BASADAS EN ACC (ANTICIPACIÓN, CONSTRUCCIÓN Y CONSOLIDACIÓN) + DUA + CICLO ERCA:
+   - Desarrolla actividades concretas organizadas en los 3 momentos de la metodología ACC (**Anticipación**, **Construcción** y **Consolidación**) articulados con el **DUA** ([DUA-X.X]) y el **Ciclo ERCA** (Experiencia, Reflexión, Conceptualización y Aplicación):
+     * **Anticipación (ERCA: Experiencia y Reflexión):** Dinámica lúdica/vivencial de activación y preguntas problematizadoras de saberes previos.
+     * **Construcción (ERCA: Conceptualización):** Modelado docente, análisis guiado, trabajo colaborativo y sistematización conceptual con múltiples formas de representación (DUA).
+     * **Consolidación (ERCA: Aplicación):** Transferencia práctica del aprendizaje mediante retos graduados, producciones estudiantiles y cierre metacognitivo.
 
-Debes responder exclusivamente en un formato JSON limpio (sin bloques de código markdown adicionales como \`\`\`json) que contenga los siguientes campos:
-1. "objetivos": Objetivos de aprendizaje claros y medibles alineados al tema.
-2. "criterios": Únicamente las Destrezas con Criterio de Desempeño (DCD) con sus respectivos códigos curriculares específicos (Ej: M.2.1.2. Describir y reproducir patrones...).
-3. "indicadores": Indicadores de evaluación correspondientes que se relacionen directamente con las DCD seleccionadas.
-4. "estrategiasDua": Actividades metodológicas activas estructuradas bajo el ciclo de aprendizaje ERCA (Experiencia, Reflexión, Conceptualización, Aplicación) integrando pautas DUA.
-5. "evaluacion": Actividades e instrumentos de evaluación formativa y sumativa.
-6. "grados": (Solo para el Modelo Multigrado) Array con la estructura exacta para los 3 grados del subnivel.
+Debes responder exclusivamente en formato JSON válido sin bloques markdown ni texto adicional, incluyendo obligatoriamente estas claves:
+{
+  "objetivos": "O.XX.#.#. Objetivo de aprendizaje oficial...",
+  "destrezas": "XX.#.#.#. Destrezas con criterios de desempeño oficiales...",
+  "criterios": "XX.#.#.#. Destrezas con criterios de desempeño oficiales...",
+  "indicadores": "I.XX.#.#.#. Indicadores de evaluación oficiales...",
+  "estrategias": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ...",
+  "estrategiasDua": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ...",
+  "evaluacion": "Técnicas e instrumentos de evaluación variados...",
+  "grados": [
+    {
+      "grado": "${gradosActuales[0]}",
+      "indicadores": "I.XX.#.#.#. Indicador desagregado...",
+      "orientaciones": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ..."
+    },
+    {
+      "grado": "${gradosActuales[1]}",
+      "indicadores": "I.XX.#.#.#. Indicador desagregado...",
+      "orientaciones": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ..."
+    },
+    {
+      "grado": "${gradosActuales[2]}",
+      "indicadores": "I.XX.#.#.#. Indicador desagregado...",
+      "orientaciones": "- ANTICIPACIÓN (ERCA: Experiencia y Reflexión) [DUA-1.1]: ...\\n- CONSTRUCCIÓN (ERCA: Conceptualización) [DUA-2.1]: ...\\n- CONSOLIDACIÓN (ERCA: Aplicación) [DUA-5.1]: ..."
+    }
+  ]
+}
 `;
 
     try {
@@ -309,6 +335,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
           grado,
           asignatura,
           ejeTematico,
+          gradosSubnivel: gradosActuales,
           promptSistema: promptSistemaPredeterminado
         })
       })
@@ -316,22 +343,42 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Error al comunicarse con la IA')
 
+      // MAPEO ROBUSTO: Acepta cualquier variante de clave que retorne la API para que NINGÚN campo quede vacío
+      const objTexto = data.objetivos || data.objetivos_aprendizaje || ''
+      const destrezasTexto = data.destrezas || data.destrezas_criterios || data.criterios || data.criterios_evaluacion || ''
+      const indTexto = data.indicadores || data.indicadores_evaluacion || ''
+      const estrategiasTexto =
+        data.estrategias_metodologicas ||
+        data.estrategias ||
+        data.estrategiasDua ||
+        data.estrategias_dua ||
+        data.estrategiasDuaAnticipacionConstruccionyconsolidación ||
+        data.orientaciones ||
+        ''
+      const evalTexto = data.evaluacion || data.actividades_evaluativas || data.actividades_evaluacion || ''
+
       if (tipoModelo === 'multigrado_eje') {
-        setObjetivos(data.objetivos || '')
-        setCriterios(data.criterios || '')
-        setEvaluacion(data.evaluacion || '')
-        if (data.grados && Array.isArray(data.grados)) {
-          setContenidoMultigrado(data.grados)
+        setObjetivos(objTexto)
+        setCriterios(destrezasTexto)
+        setEvaluacion(evalTexto)
+        if (data.grados && Array.isArray(data.grados) && data.grados.length > 0) {
+          // Garantizamos siempre 3 elementos para las 3 columnas de grados del subnivel
+          const gradosNormalizados = [0, 1, 2].map((idx) => ({
+            grado: data.grados[idx]?.grado || gradosActuales[idx],
+            indicadores: data.grados[idx]?.indicadores || data.grados[idx]?.indicador || '',
+            orientaciones: data.grados[idx]?.orientaciones || data.grados[idx]?.estrategias || ''
+          }))
+          setContenidoMultigrado(gradosNormalizados)
         }
       } else {
-        setObjetivos(data.objetivos || '')
-        setCriterios(data.criterios || '')
-        setIndicadores(data.indicadores || '')
-        setEstrategiasDua(data.estrategiasDua || '')
-        setEvaluacion(data.evaluacion || '')
+        setObjetivos(objTexto)
+        setCriterios(destrezasTexto)
+        setIndicadores(indTexto)
+        setEstrategiasDua(estrategiasTexto)
+        setEvaluacion(evalTexto)
       }
 
-      setMensaje({ tipo: 'exito', texto: '✨ ¡Planificación redactada con éxito por la IA en el formato normado!' })
+      setMensaje({ tipo: 'exito', texto: '¡Planificación redactada con éxito por la IA en el formato normado!' })
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: err.message })
     } finally {
@@ -342,12 +389,12 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
   const handleGuardarPlanificacion = async (e: React.FormEvent) => {
     e.preventDefault()
     if (esAnioCerrado) {
-      setMensaje({ tipo: 'error', texto: '🔒 Este año lectivo está cerrado. No se pueden guardar cambios.' })
+      setMensaje({ tipo: 'error', texto: 'Este año lectivo está cerrado. No se pueden guardar cambios.' })
       return
     }
 
     if (!anioLectivoActivo) {
-      setMensaje({ tipo: 'error', texto: '⚠️ No hay un año lectivo activo seleccionado. Por favor, asegúrese de que el rector haya configurado el periodo.' })
+      setMensaje({ tipo: 'error', texto: 'No hay un año lectivo activo seleccionado. Por favor, asegúrese de que el rector haya configurado el periodo.' })
       return
     }
 
@@ -449,7 +496,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                     className="bg-transparent text-xs font-black text-indigo-700 outline-none cursor-pointer"
                   >
                     {periodosDisponibles.map(p => (
-                      <option key={p} value={p}>{p} {anosCerrados.includes(p) ? '🔒 (Cerrado)' : ''}</option>
+                      <option key={p} value={p}>{p} {anosCerrados.includes(p) ? '(Cerrado)' : ''}</option>
                     ))}
                   </select>
                 )}
@@ -468,8 +515,8 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
           <div className="flex items-center gap-3 w-full md:w-auto">
             <button
               type="button"
-              onClick={() => router.push('/planificador')}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition border border-slate-300"
+              onClick={() => router.push('/docente/planificador')}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition border border-slate-300 cursor-pointer"
             >
               ← Volver a Mis Planificaciones
             </button>
@@ -514,7 +561,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
           <button
             type="button"
             onClick={() => setTipoModelo('trimestral_disciplinar')}
-            className={`p-4 rounded-xl border text-left font-bold transition ${
+            className={`p-4 rounded-xl border text-left font-bold transition cursor-pointer ${
               tipoModelo === 'trimestral_disciplinar' 
                 ? 'bg-blue-50 border-blue-600 text-blue-900 ring-2 ring-blue-500' 
                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -527,7 +574,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
           <button
             type="button"
             onClick={() => setTipoModelo('multigrado_eje')}
-            className={`p-4 rounded-xl border text-left font-bold transition ${
+            className={`p-4 rounded-xl border text-left font-bold transition cursor-pointer ${
               tipoModelo === 'multigrado_eje' 
                 ? 'bg-purple-50 border-purple-600 text-purple-900 ring-2 ring-purple-500' 
                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -573,7 +620,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                     type="button"
                     onClick={handleGenerarConIA}
                     disabled={generandoIa || esAnioCerrado || !anioLectivoActivo}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 rounded-lg whitespace-nowrap transition disabled:opacity-50 text-xs shadow flex items-center gap-1"
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 rounded-lg whitespace-nowrap transition disabled:opacity-50 text-xs shadow flex items-center gap-1 cursor-pointer"
                   >
                     {generandoIa ? 'Redactando...' : 'Generar con IA'}
                   </button>
@@ -803,7 +850,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                     <tr>
                       <td className="border-r border-black p-2 align-top">
                         <textarea 
-                          rows={6} 
+                          rows={8} 
                           value={criterios} 
                           onChange={(e) => setCriterios(e.target.value)} 
                           disabled={esAnioCerrado || !anioLectivoActivo}
@@ -813,7 +860,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                       </td>
                       <td className="border-r border-black p-2 align-top">
                         <textarea 
-                          rows={6} 
+                          rows={8} 
                           value={indicadores} 
                           onChange={(e) => setIndicadores(e.target.value)} 
                           disabled={esAnioCerrado || !anioLectivoActivo}
@@ -823,7 +870,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                       </td>
                       <td className="border-r border-black p-2 align-top font-mono">
                         <textarea 
-                          rows={6} 
+                          rows={8} 
                           value={estrategiasDua} 
                           onChange={(e) => setEstrategiasDua(e.target.value)} 
                           disabled={esAnioCerrado || !anioLectivoActivo}
@@ -833,7 +880,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                       </td>
                       <td className="p-2 align-top">
                         <textarea 
-                          rows={6} 
+                          rows={8} 
                           value={evaluacion} 
                           onChange={(e) => setEvaluacion(e.target.value)} 
                           disabled={esAnioCerrado || !anioLectivoActivo}
@@ -928,7 +975,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
                       ))}
 
                       {[0, 1, 2].map((idx) => (
-                        <td key={`erca-${idx}`} className={`p-1.5 align-top ${idx < 2 ? 'border-r border-black' : 'border-r border-black'}`}>
+                        <td key={`erca-${idx}`} className="border-r border-black p-1.5 align-top">
                           <textarea
                             rows={14}
                             value={contenidoMultigrado?.[idx]?.orientaciones || ''}
@@ -966,7 +1013,7 @@ Debes responder exclusivamente en un formato JSON limpio (sin bloques de código
               <button 
                 type="submit" 
                 disabled={guardando} 
-                className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-xl shadow transition disabled:opacity-50 text-xs"
+                className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-xl shadow transition disabled:opacity-50 text-xs cursor-pointer"
               >
                 {guardando ? 'Guardando...' : planIdEditar ? 'Guardar Cambios Correctivos' : 'Guardar Planificación'}
               </button>

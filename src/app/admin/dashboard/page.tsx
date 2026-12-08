@@ -473,47 +473,29 @@ export default function SuperAdminDashboardPage() {
     try {
       if (!institucionIdDocente) throw new Error('Debes seleccionar una institución.')
 
-      const { data: sessionData } = await supabase.auth.getSession()
+      const { data: { user } } = await supabase.auth.getUser()
 
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: emailDocente.trim().toLowerCase(),
-        password: '123456',
-        options: {
-          data: { requiere_cambio_password: true }
-        }
+      const res = await fetch('/api/admin/create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requesterUserId: user?.id,
+          institucion_id: institucionIdDocente,
+          email: emailDocente.trim().toLowerCase(),
+          nombres: nombresDocente.trim(),
+          apellidos: apellidosDocente.trim(),
+          rol: rolUsuario,
+        }),
       })
 
-      if (authError) throw authError
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Error al crear la cuenta.')
 
-      if (authData.user) {
-        const { error: docenteError } = await supabase
-          .from('docentes')
-          .upsert([{
-            id: authData.user.id,
-            institucion_id: institucionIdDocente, 
-            email: emailDocente.trim().toLowerCase(),
-            nombres: nombresDocente.trim(),
-            apellidos: apellidosDocente.trim(),
-            rol: rolUsuario,
-            es_superadmin: false,
-            activo: true,
-            estado: 'activo',
-            requiere_cambio_password: true,
-            requiere_cambio_clave: true
-          }])
-
-        if (docenteError) throw docenteError
-
-        if (sessionData?.session) {
-          await supabase.auth.setSession(sessionData.session)
-        }
-
-        setMensaje(`¡Cuenta de ${rolUsuario.toUpperCase()} creada con éxito! Contraseña inicial temporal: "123456".`)
-        setEmailDocente('')
-        setNombresDocente('')
-        setApellidosDocente('')
-        cargarDatos()
-      }
+      setMensaje(`¡Cuenta de ${rolUsuario.toUpperCase()} creada con éxito! Contraseña inicial temporal: "123456".`)
+      setEmailDocente('')
+      setNombresDocente('')
+      setApellidosDocente('')
+      await cargarDatos()
     } catch (err: any) {
       setMensaje('Error al crear usuario: ' + err.message)
     } finally {
@@ -521,19 +503,36 @@ export default function SuperAdminDashboardPage() {
     }
   }
 
-  // Cambiar Institución de un Docente/Rector
+  // Cambiar Institución de un Docente/Rector usando endpoint Admin (evita bloqueo RLS)
   const handleCambiarInstitucionDocente = async (docenteId: string, nuevaInstitucionId: string) => {
-    try {
-      const { error } = await supabase
-        .from('docentes')
-        .update({ institucion_id: nuevaInstitucionId })
-        .eq('id', docenteId)
+    if (!nuevaInstitucionId) return
+    const estadoAnterior = [...docentesLista]
 
-      if (error) throw error
+    // Actualización optimista en pantalla
+    setDocentesLista((prev) =>
+      prev.map((d) => (d.id === docenteId ? { ...d, institucion_id: nuevaInstitucionId } : d))
+    )
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+
+      const res = await fetch('/api/admin/update-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requesterUserId: user?.id,
+          targetUserId: docenteId,
+          updates: { institucion_id: nuevaInstitucionId },
+        }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Error al cambiar de institución.')
 
       setMensaje('¡Institución del usuario actualizada correctamente!')
-      cargarDatos()
+      await cargarDatos()
     } catch (err: any) {
+      setDocentesLista(estadoAnterior)
       setMensaje('Error al cambiar de institución: ' + err.message)
     }
   }
@@ -577,21 +576,31 @@ export default function SuperAdminDashboardPage() {
     }
   }
 
-  // Activar / Inactivar docente validando y actualizando AMBAS columnas (activo Y estado)
+  // Activar / Inactivar docente usando endpoint Admin (evita bloqueo RLS)
   const handleToggleEstadoDocente = async (docenteId: string, estadoActualActivo: boolean) => {
     try {
       const nuevoEstadoActivo = !estadoActualActivo
       const nuevoEstadoTexto = nuevoEstadoActivo ? 'activo' : 'inactivo'
+      const { data: { user } } = await supabase.auth.getUser()
 
-      const { error } = await supabase.from('docentes').update({ 
-        activo: nuevoEstadoActivo,
-        estado: nuevoEstadoTexto
-      }).eq('id', docenteId)
+      const res = await fetch('/api/admin/update-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requesterUserId: user?.id,
+          targetUserId: docenteId,
+          updates: {
+            activo: nuevoEstadoActivo,
+            estado: nuevoEstadoTexto,
+          },
+        }),
+      })
 
-      if (error) throw error
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Error al cambiar estado del usuario.')
 
       setMensaje(`Acceso del usuario ${nuevoEstadoActivo ? 'ACTIVADO' : 'INACTIVADO'} correctamente.`)
-      cargarDatos()
+      await cargarDatos()
     } catch (err: any) {
       setMensaje('Error: ' + err.message)
     }
@@ -724,15 +733,30 @@ export default function SuperAdminDashboardPage() {
       </div>
 
       {mensaje && (
-        <div className={`p-4 rounded-2xl text-xs font-bold border shadow-2xs flex items-center gap-2.5 ${
+        <div className={`p-4 rounded-2xl text-xs font-bold border shadow-2xs flex items-center justify-between gap-2.5 ${
           mensaje.toLowerCase().includes('error') 
             ? 'bg-rose-50 text-rose-900 border-rose-200' 
             : 'bg-emerald-50 text-emerald-900 border-emerald-200'
         }`}>
-          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-          </svg>
+          <div className="flex items-center gap-2.5">
+            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+            </svg>
+            <span>{mensaje}</span>
+          </div>
+          <button onClick={() => setMensaje('')} className="font-bold opacity-60 hover:opacity-100 cursor-pointer">✕</button>
+        </div>
+      )}
+
+      {/* Notificación flotante fija abajo a la derecha para feedback inmediato en tablas largas */}
+      {mensaje && (
+        <div className={`fixed bottom-5 right-5 z-50 max-w-md p-4 rounded-2xl text-xs font-bold border shadow-lg flex items-center justify-between gap-3 ${
+          mensaje.toLowerCase().includes('error') 
+            ? 'bg-rose-50 text-rose-900 border-rose-300' 
+            : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+        }`}>
           <span>{mensaje}</span>
+          <button onClick={() => setMensaje('')} className="font-bold opacity-60 hover:opacity-100 cursor-pointer">✕</button>
         </div>
       )}
 
