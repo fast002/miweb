@@ -1,11 +1,20 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 
 type TipoSaber = 'indicadores' | 'declarativos' | 'procedimentales' | 'actitudinales'
+
+interface ModalAlerta {
+  tipo: 'info' | 'exito' | 'error'
+  titulo: string
+  mensaje: string
+  accionTexto?: string
+  onConfirmar?: () => void
+}
 
 function DuaBoxIndicator({ principios, activo }: { principios: number[]; activo: boolean }) {
   if (!activo) return null
@@ -23,14 +32,20 @@ export default function VerPlanificacionPage() {
   const searchParams = useSearchParams()
   const planId = searchParams.get('id')
   const formatoURL = searchParams.get('formato')
+  const origenURL = searchParams.get('origen')
 
+  const [mounted, setMounted] = useState(false)
   const [plan, setPlan] = useState<any>(null)
   const [docente, setDocente] = useState<any>(null)
   const [institucion, setInstitucion] = useState<any>(null)
   const [usuarioActualId, setUsuarioActualId] = useState<string>('')
+  const [docenteVisitante, setDocenteVisitante] = useState<any>(null)
   const [cargando, setCargando] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
+  const [generandoWord, setGenerandoWord] = useState(false)
   const [guardandoCambios, setGuardandoCambios] = useState(false)
+  const [clonando, setClonando] = useState(false)
+  const [modalAlerta, setModalAlerta] = useState<ModalAlerta | null>(null)
 
   const [formatoActivo, setFormatoActivo] = useState<'oficial' | 'actualizado' | 'horizontal'>(
     formatoURL === 'horizontal' ? 'horizontal' : formatoURL === 'actualizado' ? 'actualizado' : 'oficial'
@@ -47,6 +62,7 @@ export default function VerPlanificacionPage() {
   const [semanas, setSemanas] = useState<any[]>([])
 
   useEffect(() => {
+    setMounted(true)
     if (planId) {
       cargarPlanificacion()
     } else {
@@ -63,11 +79,21 @@ export default function VerPlanificacionPage() {
       }
       setUsuarioActualId(user.id)
 
+      const { data: docVisitante } = await supabase
+        .from('docentes')
+        .select('*, instituciones(*)')
+        .eq('id', user.id)
+        .maybeSingle()
+
+      if (docVisitante) {
+        setDocenteVisitante(docVisitante)
+      }
+
       const { data: planData, error } = await supabase
         .from('planificaciones_microcurriculares')
         .select('*')
         .eq('id', planId)
-        .eq('docente_id', user.id)
+        .or(`docente_id.eq.${user.id},compartir_comunidad.eq.true`)
         .maybeSingle()
 
       if (error || !planData) throw error || new Error('No se encontró el plan o no tienes permisos para verlo.')
@@ -80,15 +106,17 @@ export default function VerPlanificacionPage() {
       setBloquesCompetencias(planData.bloques_competencias || [])
       setSemanas(planData.semanas || [])
 
-      const { data: docData } = await supabase
-        .from('docentes')
-        .select('*, instituciones(*)')
-        .eq('id', user.id)
-        .maybeSingle()
+      if (planData.docente_id) {
+        const { data: docData } = await supabase
+          .from('docentes')
+          .select('*, instituciones(*)')
+          .eq('id', planData.docente_id)
+          .maybeSingle()
 
-      if (docData) {
-        setDocente(docData)
-        setInstitucion(docData.institutions || docData.instituciones)
+        if (docData) {
+          setDocente(docData)
+          setInstitucion(docData.institutions || docData.instituciones)
+        }
       }
     } catch (e) {
       console.error('Error al cargar la planificación:', e)
@@ -96,6 +124,12 @@ export default function VerPlanificacionPage() {
       setCargando(false)
     }
   }
+
+  const esDueno = Boolean(
+    plan &&
+    usuarioActualId &&
+    String(plan.docente_id || '').trim() === String(usuarioActualId).trim()
+  )
 
   const obtenerValores = (b: any, tipo: TipoSaber): string[] => {
     const selKey = tipo === 'indicadores' ? 'indicadoresSeleccionados' : `${tipo}Seleccionados`
@@ -257,7 +291,15 @@ export default function VerPlanificacionPage() {
   }
 
   const guardarCambiosDirectos = async () => {
-    if (!planId || !usuarioActualId) return
+    if (!planId || !usuarioActualId || !esDueno) {
+      setModalAlerta({
+        tipo: 'info',
+        titulo: 'Modo solo lectura',
+        mensaje: 'Esta planificación pertenece a otro docente. Clónala a tu cuenta para editarla libremente.',
+      })
+      return
+    }
+
     setGuardandoCambios(true)
     try {
       const datosActualizados = {
@@ -279,61 +321,547 @@ export default function VerPlanificacionPage() {
 
       setPlan({ ...plan, ...datosActualizados })
       setEditando(false)
-      alert('Cambios guardados con éxito.')
+      setModalAlerta({
+        tipo: 'exito',
+        titulo: 'Cambios guardados',
+        mensaje: 'Tus modificaciones se guardaron correctamente.',
+      })
     } catch (e: any) {
-      alert('Error al guardar cambios: ' + e.message)
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al guardar',
+        mensaje: e.message || 'No se pudieron guardar los cambios.',
+      })
     } finally {
       setGuardandoCambios(false)
     }
   }
 
-  const generarWordOficial = async () => {
+  const handleClonarPlanificacion = async () => {
+    if (!plan || !usuarioActualId) return
+
+    if (esDueno) {
+      setModalAlerta({
+        tipo: 'info',
+        titulo: 'No se puede clonar',
+        mensaje: 'Esta planificación te pertenece y no se puede clonar.',
+      })
+      return
+    }
+
+    setClonando(true)
     try {
-      const contenedor = document.getElementById('contenedor-imprimible')
-      if (!contenedor) return
+      const instVisitante = docenteVisitante?.institutions || docenteVisitante?.instituciones
+      const anioDestino = instVisitante?.anio_lectivo_activo || plan.anio_lectivo || '2026-2027'
+      const nombreNuevoDueno =
+        `${docenteVisitante?.nombres || ''} ${docenteVisitante?.apellidos || ''}`.trim() ||
+        'Docente Educamet'
 
-      const clon = contenedor.cloneNode(true) as HTMLElement
-      clon.style.width = '100%'
-      clon.style.maxWidth = '100%'
-      clon.style.padding = '0'
-      clon.style.boxShadow = 'none'
+      const payloadNuevoRegistro: Record<string, any> = {
+        docente_id: usuarioActualId,
+        institucion_id: docenteVisitante?.institucion_id || null,
+        autor_nombre: nombreNuevoDueno,
+        anio_lectivo: anioDestino,
+        asignatura: plan.asignatura,
+        subnivel: plan.subnivel,
+        grado_curso: plan.grado_curso,
+        paralelo: plan.paralelo || 'A',
+        trimestre: plan.trimestre,
+        no_semanas: plan.no_semanas,
+        titulo_sia: `${plan.titulo_sia || plan.asignatura || 'Planificación'} (Copia)`,
+        descripcion_sia: plan.descripcion_sia || '',
+        asignaturas_conexion: plan.asignaturas_conexion || '',
+        competencia_especifica: plan.competencia_especifica || '',
+        bloques_competencias: plan.bloques_competencias ? JSON.parse(JSON.stringify(plan.bloques_competencias)) : [],
+        semanas: plan.semanas ? JSON.parse(JSON.stringify(plan.semanas)) : [],
+        compartir_comunidad: false,
+        copias_count: 0,
+      }
 
-      const contenidoHtml = clon.innerHTML
+      if (plan.no_ninos !== undefined && plan.no_ninos !== null) {
+        payloadNuevoRegistro.no_ninos = plan.no_ninos
+      }
 
-      const wordTemplate = `
-        <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-        <head>
-          <meta charset='utf-8'>
-          <title>Planificación Microcurricular</title>
-          <style>
-            @page Section1 { size: 841.9pt 595.3pt; mso-page-orientation: landscape; margin: 36pt; }
-            div.Section1 { page: Section1; width: 100%; }
-            body { font-family: "Times New Roman", Times, serif; font-size: 9.5pt; color: #000; margin: 0; padding: 0; }
-            table { width: 100% !important; border-collapse: collapse !important; margin-bottom: 10pt !important; table-layout: fixed !important; }
-            th, td { border: 0.75pt solid #000 !important; padding: 4pt !important; vertical-align: top !important; word-break: break-word !important; overflow: hidden !important; }
-            span[class*="bg-"] { display: inline-block !important; width: 10px !important; height: 10px !important; border: 1px solid #000 !important; margin-right: 3px !important; }
-          </style>
-        </head>
-        <body>
-          <div class="Section1">
-            ${contenidoHtml}
-          </div>
-        </body>
-        </html>
-      `
+      const { data: nuevaPlanificacion, error } = await supabase
+        .from('planificaciones_microcurriculares')
+        .insert([payloadNuevoRegistro])
+        .select('id')
+        .single()
 
-      const blob = new Blob(['\ufeff', wordTemplate], { type: 'application/msword' })
+      if (error || !nuevaPlanificacion?.id) {
+        throw new Error(error?.message || 'No se pudo copiar la planificación en tu cuenta.')
+      }
+
+      await supabase.rpc('incrementar_copias_microcurricular', { plan_uuid: plan.id })
+
+      setModalAlerta({
+        tipo: 'exito',
+        titulo: '¡Planificación clonada con éxito!',
+        mensaje: 'Se ha guardado una copia independiente en tu cuenta personal para que la edites con tus datos.',
+        accionTexto: 'Abrir mi copia',
+        onConfirmar: () => {
+          setModalAlerta(null)
+          router.push(`/docente/planificadorpiloto/ver?id=${nuevaPlanificacion.id}&formato=${formatoActivo}`)
+        },
+      })
+    } catch (e: any) {
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al clonar',
+        mensaje: e.message || 'No se pudo clonar la planificación.',
+      })
+    } finally {
+      setClonando(false)
+    }
+  }
+
+  // Exportación nativa a .DOCX (OpenXML) con tablas estructuradas y diseño limpio
+  const generarDocxOficial = async () => {
+    if (!plan) return
+    setGenerandoWord(true)
+    try {
+      const docx = await import('docx')
+      const {
+        Document,
+        Packer,
+        Paragraph,
+        Table,
+        TableRow,
+        TableCell,
+        TextRun,
+        WidthType,
+        AlignmentType,
+        BorderStyle,
+        VerticalAlign,
+        PageOrientation,
+      } = docx
+
+      const bordeNegro = { style: BorderStyle.SINGLE, size: 6, color: '000000' }
+      const bordesCelda = { top: bordeNegro, bottom: bordeNegro, left: bordeNegro, right: bordeNegro }
+      const margenesCelda = { top: 80, bottom: 80, left: 110, right: 110 }
+
+      const esHorizontal = formatoActivo === 'horizontal'
+      const colorEncabezado = esHorizontal ? 'E8E8E8' : 'DBEA8A'
+
+      const limpiarLineas = (texto: string) =>
+        (texto || '')
+          .split('\n')
+          .map((l) => l.replace(/\[DUA-[\d\.]+\]/g, '').trim())
+          .filter(Boolean)
+
+      const crearParrafos = (texto: string, opts?: { bold?: boolean; size?: number; align?: any; underline?: boolean }) => {
+        const lineas = limpiarLineas(texto)
+        if (lineas.length === 0) {
+          return [
+            new Paragraph({
+              alignment: opts?.align || AlignmentType.LEFT,
+              spacing: { after: 40 },
+              children: [
+                new TextRun({
+                  text: 'N/A',
+                  bold: opts?.bold,
+                  size: opts?.size || 18,
+                  font: 'Times New Roman',
+                }),
+              ],
+            }),
+          ]
+        }
+        return lineas.map(
+          (linea) =>
+            new Paragraph({
+              alignment: opts?.align || AlignmentType.LEFT,
+              spacing: { after: 40 },
+              children: [
+                new TextRun({
+                  text: linea,
+                  bold: opts?.bold,
+                  underline: opts?.underline ? {} : undefined,
+                  size: opts?.size || 18,
+                  font: 'Times New Roman',
+                }),
+              ],
+            })
+        )
+      }
+
+      const celda = (
+        children: any[],
+        opts?: {
+          colSpan?: number
+          rowSpan?: number
+          fill?: string
+          widthPct?: number
+          vAlign?: any
+        }
+      ) =>
+        new TableCell({
+          columnSpan: opts?.colSpan,
+          rowSpan: opts?.rowSpan,
+          borders: bordesCelda,
+          margins: margenesCelda,
+          verticalAlign: opts?.vAlign || VerticalAlign.TOP,
+          shading: opts?.fill ? { fill: opts.fill } : undefined,
+          width: opts?.widthPct ? { size: opts.widthPct, type: WidthType.PERCENTAGE } : undefined,
+          children,
+        })
+
+      const nombreInst = (institucion?.nombre_institucion || 'UNIDAD EDUCATIVA').toUpperCase()
+      const anioLectivo = institucion?.anio_lectivo_activo || '2026-2027'
+      const nombreDocente = `${docente?.nombres || ''} ${docente?.apellidos || ''}`.trim()
+
+      // TABLA 1: DATOS INFORMATIVOS Y SITUACIÓN DE APRENDIZAJE
+      const tablaDatos = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              celda(crearParrafos(nombreInst, { bold: true, size: 20, align: AlignmentType.CENTER }), { colSpan: 3, widthPct: 70 }),
+              celda(crearParrafos(`Año lectivo: ${anioLectivo}`, { bold: true, size: 18, align: AlignmentType.CENTER }), { colSpan: 2, widthPct: 30 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(
+                crearParrafos(`Planificación Microcurricular (${formatoActivo.toUpperCase()})`, {
+                  bold: true,
+                  underline: true,
+                  size: 19,
+                  align: AlignmentType.CENTER,
+                }),
+                { colSpan: 5 }
+              ),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos('Datos informativos:', { bold: true, size: 18, align: AlignmentType.CENTER }), {
+                colSpan: 5,
+                fill: colorEncabezado,
+              }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(`Docente: ${nombreDocente}`, { size: 18 }), { colSpan: 5 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(`Área y Asignatura: ${plan.asignatura}`, { size: 18 }), { colSpan: 2 }),
+              celda(crearParrafos(`Grado/Curso: ${plan.grado_curso}`, { size: 18 }), { colSpan: 2 }),
+              celda(crearParrafos(`Paralelo: ${plan.paralelo}`, { size: 18 })),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(`Trimestre: ${plan.trimestre}`, { size: 18 }), { colSpan: 2 }),
+              celda(crearParrafos(`No. de semanas: ${plan.no_semanas}`, { size: 18 }), { colSpan: 3 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos('Situación de aprendizaje', { bold: true, size: 18, align: AlignmentType.CENTER }), {
+                colSpan: 5,
+                fill: colorEncabezado,
+              }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos('Título:', { bold: true, size: 18 }), { widthPct: 22 }),
+              celda(crearParrafos(tituloSia || 'S/T', { bold: true, size: 18 }), { colSpan: 4, widthPct: 78 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos('Descripción:', { bold: true, size: 18 }), { widthPct: 22 }),
+              celda(crearParrafos(descripcionSia || 'S/D', { size: 18 }), { colSpan: 4, widthPct: 78 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos('Conexión interdisciplinar:\nASIGNATURAS', { bold: true, size: 18 }), { widthPct: 22 }),
+              celda(crearParrafos(asignaturasConexion || 'N/A', { size: 18 }), { colSpan: 4, widthPct: 78 }),
+            ],
+          }),
+        ],
+      })
+
+      const elementosDoc: any[] = [
+        tablaDatos,
+        new Paragraph({ text: '', spacing: { after: 140 } }),
+      ]
+
+      if (esHorizontal) {
+        // TABLA 2 HORIZONTAL: 8 COLUMNAS CURRICULARES POR SEMANA
+        const filasSemanas = semanas.map((sem: any, sIdx: number) => {
+          const compFila = obtenerCompetenciaSemanal(sIdx)
+          const indFila = obtenerIndicadorSemanal(sem, sIdx)
+          const decFila = obtenerElementoSemanal('declarativos', sIdx)
+          const procFila = obtenerElementoSemanal('procedimentales', sIdx)
+          const actFila = obtenerElementoSemanal('actitudinales', sIdx)
+
+          const parrafosEstrategia = [
+            ...crearParrafos(`SEMANA ${sem.numero} · ${sem.tema || sem.temaSemana || `Tema ${sem.numero}`}`, {
+              bold: true,
+              underline: true,
+              size: 17,
+              align: AlignmentType.CENTER,
+            }),
+            ...crearParrafos('- Inicio:', { bold: true, underline: true, size: 16 }),
+            ...crearParrafos(sem.inicio || 'S/N', { size: 16 }),
+            ...crearParrafos('- Desarrollo:', { bold: true, underline: true, size: 16 }),
+            ...crearParrafos(sem.desarrollo || 'S/N', { size: 16 }),
+            ...crearParrafos('- Cierre:', { bold: true, underline: true, size: 16 }),
+            ...crearParrafos(sem.cierre || 'S/N', { size: 16 }),
+          ]
+
+          return new TableRow({
+            children: [
+              celda(crearParrafos(compFila, { size: 16 }), { widthPct: 13 }),
+              celda(crearParrafos(indFila, { size: 16 }), { widthPct: 15 }),
+              celda(crearParrafos(decFila, { size: 16 }), { widthPct: 11 }),
+              celda(crearParrafos(procFila, { size: 16 }), { widthPct: 11 }),
+              celda(crearParrafos(actFila, { size: 16 }), { widthPct: 9 }),
+              celda(parrafosEstrategia, { widthPct: 20 }),
+              celda(crearParrafos(sem.recursos || 'Materiales del aula', { size: 16 }), { widthPct: 11 }),
+              celda(
+                crearParrafos(
+                  `Técnica: ${sem.tecnica || 'Análisis de desempeño'}\nInstrumento: ${sem.instrumento || 'Escala descriptiva'}`,
+                  { size: 16 }
+                ),
+                { widthPct: 10 }
+              ),
+            ],
+          })
+        })
+
+        const tablaMatrizHorizontal = new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(crearParrafos('COMPETENCIAS', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                  rowSpan: 2,
+                  fill: colorEncabezado,
+                  vAlign: VerticalAlign.CENTER,
+                  widthPct: 13,
+                }),
+                celda(crearParrafos('Indicadores de evaluación', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                  rowSpan: 2,
+                  fill: colorEncabezado,
+                  vAlign: VerticalAlign.CENTER,
+                  widthPct: 15,
+                }),
+                celda(crearParrafos('Saberes', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                  colSpan: 3,
+                  fill: colorEncabezado,
+                  vAlign: VerticalAlign.CENTER,
+                  widthPct: 31,
+                }),
+                celda(crearParrafos('Estrategias metodológicas desde el DUA', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                  rowSpan: 2,
+                  fill: colorEncabezado,
+                  vAlign: VerticalAlign.CENTER,
+                  widthPct: 20,
+                }),
+                celda(crearParrafos('Recursos', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                  rowSpan: 2,
+                  fill: colorEncabezado,
+                  vAlign: VerticalAlign.CENTER,
+                  widthPct: 11,
+                }),
+                celda(crearParrafos('Técnicas e instrumentos de evaluación', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                  rowSpan: 2,
+                  fill: colorEncabezado,
+                  vAlign: VerticalAlign.CENTER,
+                  widthPct: 10,
+                }),
+              ],
+            }),
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(crearParrafos('Declarativos', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: colorEncabezado, widthPct: 11 }),
+                celda(crearParrafos('Procedimentales', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: colorEncabezado, widthPct: 11 }),
+                celda(crearParrafos('Actitudinales', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: colorEncabezado, widthPct: 9 }),
+              ],
+            }),
+            ...filasSemanas,
+          ],
+        })
+
+        elementosDoc.push(tablaMatrizHorizontal)
+      } else {
+        // FORMATO VERTICAL (OFICIAL / ACTUALIZADO)
+        const textoCompetencias =
+          competenciaEspecifica ||
+          (bloquesCompetencias ? bloquesCompetencias.map((b: any, i: number) => `[Bloque ${i + 1}] ${b.competencia}`).join('\n') : 'N/A')
+
+        const tablaSaberes = new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              children: [
+                celda(crearParrafos('Competencias específicas', { bold: true, size: 18, align: AlignmentType.CENTER }), {
+                  colSpan: 4,
+                  fill: colorEncabezado,
+                }),
+              ],
+            }),
+            new TableRow({
+              children: [celda(crearParrafos(textoCompetencias, { size: 17 }), { colSpan: 4 })],
+            }),
+            new TableRow({
+              children: [
+                celda(crearParrafos('Indicadores de evaluación', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 25,
+                }),
+                celda(crearParrafos('Saberes Declarativos', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 25,
+                }),
+                celda(crearParrafos('Saberes Procedimentales', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 25,
+                }),
+                celda(crearParrafos('Saberes Actitudinales', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 25,
+                }),
+              ],
+            }),
+            new TableRow({
+              children: [
+                celda(crearParrafos(unirSaberes('indicadores', '\n'), { size: 17 }), { widthPct: 25 }),
+                celda(crearParrafos(unirSaberes('declarativos', '\n'), { size: 17 }), { widthPct: 25 }),
+                celda(crearParrafos(unirSaberes('procedimentales', '\n'), { size: 17 }), { widthPct: 25 }),
+                celda(crearParrafos(unirSaberes('actitudinales', '\n'), { size: 17 }), { widthPct: 25 }),
+              ],
+            }),
+          ],
+        })
+
+        const filasDua = semanas.map((sem: any) => {
+          const parrafosEst = [
+            ...crearParrafos(`Semana ${sem.numero} · ${sem.tema || sem.temaSemana || `Tema ${sem.numero}`}`, {
+              bold: true,
+              size: 17,
+            }),
+            ...crearParrafos('- Inicio:', { bold: true, underline: true, size: 17 }),
+            ...crearParrafos(sem.inicio || 'S/N', { size: 17 }),
+            ...crearParrafos('- Desarrollo:', { bold: true, underline: true, size: 17 }),
+            ...crearParrafos(sem.desarrollo || 'S/N', { size: 17 }),
+            ...crearParrafos('- Cierre:', { bold: true, underline: true, size: 17 }),
+            ...crearParrafos(sem.cierre || 'S/N', { size: 17 }),
+          ]
+
+          return new TableRow({
+            children: [
+              celda(parrafosEst, { widthPct: 50 }),
+              celda(crearParrafos(sem.recursos || 'Materiales del aula', { size: 17 }), { widthPct: 25 }),
+              celda(
+                crearParrafos(`Técnica: ${sem.tecnica || ''}\nInstrumento: ${sem.instrumento || ''}`, { size: 17 }),
+                { widthPct: 25 }
+              ),
+            ],
+          })
+        })
+
+        const tablaDua = new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(crearParrafos('Estrategias metodológicas desde el DUA', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 50,
+                }),
+                celda(crearParrafos('Recursos', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 25,
+                }),
+                celda(crearParrafos('Técnicas e instrumentos de evaluación', { bold: true, size: 17, align: AlignmentType.CENTER }), {
+                  fill: colorEncabezado,
+                  widthPct: 25,
+                }),
+              ],
+            }),
+            ...filasDua,
+          ],
+        })
+
+        elementosDoc.push(tablaSaberes, new Paragraph({ text: '', spacing: { after: 140 } }), tablaDua)
+      }
+
+      // TABLA DE FIRMAS
+      const tablaFirmas = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              celda(
+                crearParrafos(`REALIZADO POR DOCENTE:\nLCDO./A: ${nombreDocente}\n\n\nFIRMA:\n\nFECHA: ___________________`, { size: 17 }),
+                { widthPct: 35 }
+              ),
+              celda(
+                crearParrafos('REVISADO POR DIRECTOR DE ÁREA O SUB NIVEL:\nLCDO./A:\n\n\nFIRMA:\n\nFECHA: ___________________', { size: 17 }),
+                { widthPct: 30 }
+              ),
+              celda(
+                crearParrafos('APROBADO POR VICERRECTORADO:\nING. JUANA CARANGUI\n\n\nFIRMA:\n\nFECHA: ___________________', { size: 17 }),
+                { widthPct: 35 }
+              ),
+            ],
+          }),
+        ],
+      })
+
+      elementosDoc.push(new Paragraph({ text: '', spacing: { after: 160 } }), tablaFirmas)
+
+      const doc = new Document({
+        sections: [
+          {
+            properties: {
+              page: {
+                size: {
+                  orientation: esHorizontal ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+                },
+                margin: {
+                  top: 600,
+                  right: 600,
+                  bottom: 600,
+                  left: 600,
+                },
+              },
+            },
+            children: elementosDoc,
+          },
+        ],
+      })
+
+      const blob = await Packer.toBlob(doc)
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `Planificacion_${formatoActivo}_${plan.asignatura}_${plan.grado_curso}.doc`
+      link.download = `Planificacion_${formatoActivo}_${plan.asignatura}_${plan.grado_curso}.docx`
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
       URL.revokeObjectURL(url)
-    } catch (e) {
+    } catch (e: any) {
       console.error(e)
-      alert('Error al generar el documento Word.')
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al exportar Word (.docx)',
+        mensaje: e.message || 'No se pudo generar el documento Word.',
+      })
+    } finally {
+      setGenerandoWord(false)
     }
   }
 
@@ -533,7 +1061,11 @@ export default function VerPlanificacionPage() {
       doc.save(`Planificacion_${formatoActivo}_${plan.asignatura}_${plan.grado_curso}.pdf`)
     } catch (e) {
       console.error(e)
-      alert('Error al generar el PDF oficial.')
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al generar PDF',
+        mensaje: 'No se pudo generar el PDF oficial.',
+      })
     } finally {
       setGenerandoPdf(false)
     }
@@ -555,29 +1087,166 @@ export default function VerPlanificacionPage() {
       <div className="min-h-screen bg-slate-100 flex items-center justify-center font-sans">
         <div className="bg-white p-8 rounded-3xl shadow-md text-center space-y-4">
           <h2 className="text-base font-bold text-slate-800">No se encontró la planificación solicitada.</h2>
-          <Link href="/docente/planificadorpiloto" className="inline-block px-5 py-2.5 bg-[#4b4c99] text-white rounded-xl text-xs font-bold">
-            Volver al listado
+          <Link
+            href={origenURL === 'comunidad' ? '/docente/comunidad' : '/docente/planificadorpiloto'}
+            className="inline-block px-5 py-2.5 bg-[#4b4c99] text-white rounded-xl text-xs font-bold"
+          >
+            {origenURL === 'comunidad' ? 'Volver al Banco Colaborativo' : 'Volver al listado'}
           </Link>
         </div>
       </div>
     )
   }
 
+  const vieneDeComunidad = !esDueno || origenURL === 'comunidad'
+
   return (
     <div className="planificador-app bg-slate-100 min-h-screen p-4 md:p-8 font-sans selection:bg-[#4b4c99] selection:text-white">
+      {/* MODAL FLOTANTE CON FONDO DESENFOCADO */}
+      {modalAlerta && mounted && createPortal(
+        <div
+          onClick={() => setModalAlerta(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-4 transition-all duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[32px] max-w-md w-full p-7 md:p-8 shadow-2xl border border-slate-200/90 text-center space-y-5 animate-in zoom-in-95 duration-200"
+          >
+            <div
+              className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center shadow-2xs ${
+                modalAlerta.tipo === 'exito'
+                  ? 'bg-[#45b3a5]/15 text-[#2e857a] border border-[#45b3a5]/30'
+                  : modalAlerta.tipo === 'error'
+                  ? 'bg-[#de5860]/15 text-[#de5860] border border-[#de5860]/30'
+                  : 'bg-[#4b4c99]/10 text-[#4b4c99] border border-[#4b4c99]/20'
+              }`}
+            >
+              {modalAlerta.tipo === 'exito' ? (
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.8" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              ) : modalAlerta.tipo === 'error' ? (
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                </svg>
+              ) : (
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z" />
+                </svg>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-black text-slate-900 tracking-tight uppercase">
+                {modalAlerta.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-600 leading-relaxed">
+                {modalAlerta.mensaje}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setModalAlerta(null)}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
+              >
+                Cerrar
+              </button>
+
+              {modalAlerta.accionTexto && modalAlerta.onConfirmar && (
+                <button
+                  type="button"
+                  onClick={modalAlerta.onConfirmar}
+                  style={{ backgroundColor: '#4b4c99' }}
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition shadow-sm cursor-pointer"
+                >
+                  {modalAlerta.accionTexto}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       <div className="max-w-[287mm] mx-auto space-y-6">
         
-        {/* BARRA SUPERIOR DE ACCIONES Y PESTAÑAS DE FORMATO */}
-        <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 flex justify-between items-center flex-wrap gap-4 print:hidden">
-          <div className="flex items-center gap-4 flex-wrap">
-            <Link href="/docente/planificadorpiloto" className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 font-bold transition">
-              Volver a la lista
+        {/* BARRA SUPERIOR ENCAJADA EN DOS NIVELES LIMPIOS */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-xs border border-slate-200 space-y-3.5 print:hidden">
+          
+          {/* Nivel 1: Navegación de regreso + Botones principales de acción */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <Link
+              href={vieneDeComunidad ? '/docente/comunidad' : '/docente/planificadorpiloto'}
+              className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-[#4b4c99] font-bold transition shrink-0"
+            >
+              <span>←</span>
+              <span>{vieneDeComunidad ? 'Volver al Banco Colaborativo' : 'Volver a la lista'}</span>
             </Link>
 
-            <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-2 flex-wrap justify-start sm:justify-end">
+              {esDueno ? (
+                editando ? (
+                  <>
+                    <button
+                      onClick={guardarCambiosDirectos}
+                      disabled={guardandoCambios}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 shadow-2xs"
+                    >
+                      {guardandoCambios ? 'Guardando...' : 'Guardar Cambios'}
+                    </button>
+                    <button
+                      onClick={() => setEditando(false)}
+                      className="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => setEditando(true)}
+                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs"
+                  >
+                    Editar Secciones
+                  </button>
+                )
+              ) : (
+                <button
+                  onClick={handleClonarPlanificacion}
+                  disabled={clonando}
+                  style={{ backgroundColor: '#f6c358', color: '#262161' }}
+                  className="px-3.5 py-2 font-black text-xs rounded-xl shadow-2xs hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+                >
+                  {clonando ? 'Clonando...' : 'Clonar planificación a mi cuenta'}
+                </button>
+              )}
+
+              <button
+                onClick={generarDocxOficial}
+                disabled={generandoWord}
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer disabled:opacity-50"
+              >
+                {generandoWord ? 'Generando Word...' : 'Descargar Word (.docx)'}
+              </button>
+
+              <button
+                onClick={descargarPDFOficial}
+                disabled={generandoPdf}
+                style={{ backgroundColor: '#4b4c99' }}
+                className="px-3.5 py-2 text-white font-bold text-xs rounded-xl shadow-2xs hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+              >
+                {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
+              </button>
+            </div>
+          </div>
+
+          {/* Nivel 2: Pestañas de formato + Interruptor DUA */}
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80 overflow-x-auto max-w-full">
               <button
                 onClick={() => setFormatoActivo('oficial')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer shrink-0 ${
                   formatoActivo === 'oficial' ? 'bg-[#4b4c99] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -585,7 +1254,7 @@ export default function VerPlanificacionPage() {
               </button>
               <button
                 onClick={() => setFormatoActivo('actualizado')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer shrink-0 ${
                   formatoActivo === 'actualizado' ? 'bg-[#4b4c99] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -593,7 +1262,7 @@ export default function VerPlanificacionPage() {
               </button>
               <button
                 onClick={() => setFormatoActivo('horizontal')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer shrink-0 ${
                   formatoActivo === 'horizontal' ? 'bg-[#4b4c99] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -601,16 +1270,17 @@ export default function VerPlanificacionPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 bg-indigo-50/60 px-3 py-1.5 rounded-xl border border-indigo-100">
-              <span className="text-[11px] font-bold text-indigo-900">Mostrar Indicadores DUA</span>
+            <div className="inline-flex items-center justify-between sm:justify-start gap-2.5 bg-indigo-50/70 px-3.5 py-1.5 rounded-xl border border-indigo-100 shrink-0">
+              <span className="text-[11px] font-bold text-indigo-950">Mostrar Indicadores DUA</span>
               <button
+                type="button"
                 onClick={() => setMostrarDua(!mostrarDua)}
                 className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors cursor-pointer ${
                   mostrarDua ? 'bg-[#4b4c99]' : 'bg-slate-300'
                 }`}
               >
                 <div
-                  className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
+                  className={`bg-white w-4 h-4 rounded-full shadow-sm transform transition-transform ${
                     mostrarDua ? 'translate-x-4' : 'translate-x-0'
                   }`}
                 />
@@ -618,48 +1288,6 @@ export default function VerPlanificacionPage() {
             </div>
           </div>
 
-          <div className="flex gap-2.5 items-center flex-wrap">
-            {editando ? (
-              <>
-                <button
-                  onClick={guardarCambiosDirectos}
-                  disabled={guardandoCambios}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 shadow-2xs"
-                >
-                  {guardandoCambios ? 'Guardando...' : 'Guardar Cambios'}
-                </button>
-                <button
-                  onClick={() => setEditando(false)}
-                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={() => setEditando(true)}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-2xl transition cursor-pointer shadow-2xs"
-              >
-                Editar Secciones Directamente
-              </button>
-            )}
-
-            <button
-              onClick={generarWordOficial}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-2xl shadow-xs transition cursor-pointer"
-            >
-              Descargar Word
-            </button>
-
-            <button
-              onClick={descargarPDFOficial}
-              disabled={generandoPdf}
-              style={{ backgroundColor: '#4b4c99' }}
-              className="px-4 py-2 text-white font-bold text-xs rounded-2xl shadow-xs transition cursor-pointer disabled:opacity-50"
-            >
-              {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
-            </button>
-          </div>
         </div>
 
         {/* CONTENEDOR PRINCIPAL */}
@@ -739,7 +1367,7 @@ export default function VerPlanificacionPage() {
                   <tr style={{ minHeight: '30pt' }}>
                     <td className="border border-black p-1.5 font-bold">Título:</td>
                     <td colSpan={4} className="border border-black p-1.5 font-bold break-words">
-                      {editando ? (
+                      {editando && esDueno ? (
                         <input 
                           type="text" 
                           value={tituloSia} 
@@ -755,7 +1383,7 @@ export default function VerPlanificacionPage() {
                   <tr style={{ minHeight: '30pt' }}>
                     <td className="border border-black p-1.5 font-bold">Descripción:</td>
                     <td colSpan={4} className="border border-black p-1.5 break-words">
-                      {editando ? (
+                      {editando && esDueno ? (
                         <textarea 
                           rows={3} 
                           value={descripcionSia} 
@@ -774,7 +1402,7 @@ export default function VerPlanificacionPage() {
                       ASIGNATURAS
                     </td>
                     <td colSpan={4} className="border border-black p-1.5 break-words">
-                      {editando ? (
+                      {editando && esDueno ? (
                         <textarea 
                           rows={2} 
                           value={asignaturasConexion} 
@@ -839,31 +1467,31 @@ export default function VerPlanificacionPage() {
                     return (
                       <tr key={sIdx} className="align-top">
                         <td className="border border-black p-1.5 text-justify break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <textarea rows={3} value={sem.competencia ?? compFila} onChange={e => { const n = [...semanas]; n[sIdx].competencia = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
                           ) : compFila}
                         </td>
 
                         <td className="border border-black p-1.5 text-justify break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <textarea rows={3} value={sem.indicador ?? indFila} onChange={e => { const n = [...semanas]; n[sIdx].indicador = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
                           ) : indFila}
                         </td>
 
                         <td className="border border-black p-1.5 break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <textarea rows={3} value={sem.declarativo ?? decFila} onChange={e => { const n = [...semanas]; n[sIdx].declarativo = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
                           ) : decFila}
                         </td>
 
                         <td className="border border-black p-1.5 break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <textarea rows={3} value={sem.procedimental ?? procFila} onChange={e => { const n = [...semanas]; n[sIdx].procedimental = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
                           ) : procFila}
                         </td>
 
                         <td className="border border-black p-1.5 break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <textarea rows={3} value={sem.actitudinal ?? actFila} onChange={e => { const n = [...semanas]; n[sIdx].actitudinal = e.target.value; setSemanas(n); }} className="w-full p-1 border text-xs" />
                           ) : actFila}
                         </td>
@@ -872,7 +1500,7 @@ export default function VerPlanificacionPage() {
                           <span className="font-bold text-center block mb-2 underline">
                             SEMANA {sem.numero} · {sem.tema || sem.temaSemana || `Tema ${sem.numero}`}
                           </span>
-                          {editando ? (
+                          {editando && esDueno ? (
                             <div className="space-y-1.5 text-xs">
                               <textarea rows={3} value={sem.inicio} onChange={e => { const n = [...semanas]; n[sIdx].inicio = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Inicio" />
                               <textarea rows={3} value={sem.desarrollo} onChange={e => { const n = [...semanas]; n[sIdx].desarrollo = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Desarrollo" />
@@ -897,7 +1525,7 @@ export default function VerPlanificacionPage() {
                         </td>
 
                         <td className="border border-black p-1.5 text-[8.5pt] break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <textarea rows={4} value={sem.recursos} onChange={e => { const n = [...semanas]; n[sIdx].recursos = e.target.value; setSemanas(n); }} className="w-full p-1 border" />
                           ) : (
                             renderizarRecursosEstructurados(sem.recursos)
@@ -905,7 +1533,7 @@ export default function VerPlanificacionPage() {
                         </td>
 
                         <td className="border border-black p-1.5 text-[8.5pt] break-words">
-                          {editando ? (
+                          {editando && esDueno ? (
                             <div className="space-y-1">
                               <input type="text" value={sem.tecnica} onChange={e => { const n = [...semanas]; n[sIdx].tecnica = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Técnica" />
                               <input type="text" value={sem.instrumento} onChange={e => { const n = [...semanas]; n[sIdx].instrumento = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Instrumento" />
@@ -1016,7 +1644,7 @@ export default function VerPlanificacionPage() {
                   <tr>
                     <td className="border border-slate-500 p-2 font-bold bg-white">Título:</td>
                     <td colSpan={3} className="border border-slate-500 p-2 font-semibold bg-white break-words">
-                      {editando ? (
+                      {editando && esDueno ? (
                         <input 
                           type="text" 
                           value={tituloSia} 
@@ -1031,7 +1659,7 @@ export default function VerPlanificacionPage() {
                   <tr>
                     <td className="border border-slate-500 p-2 font-bold bg-white">Descripción:</td>
                     <td colSpan={3} className="border border-slate-500 p-2 leading-relaxed bg-white break-words">
-                      {editando ? (
+                      {editando && esDueno ? (
                         <textarea 
                           rows={4} 
                           value={descripcionSia} 

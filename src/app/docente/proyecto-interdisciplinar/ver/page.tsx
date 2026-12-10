@@ -1,21 +1,36 @@
 'use client'
 
 import { useEffect, useState, Suspense } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+
+interface ModalAlerta {
+  tipo: 'info' | 'exito' | 'error'
+  titulo: string
+  mensaje: string
+  accionTexto?: string
+  onConfirmar?: () => void
+}
 
 function ContenidoVerProyecto() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const proyectoId = searchParams.get('id')
+  const origenURL = searchParams.get('origen')
 
+  const [mounted, setMounted] = useState(false)
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
+  const [clonando, setClonando] = useState(false)
   const [modoEdicion, setModoEdicion] = useState(false)
   const [generandoPdf, setGenerandoPdf] = useState(false)
   const [generandoWord, setGenerandoWord] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
+  const [modalAlerta, setModalAlerta] = useState<ModalAlerta | null>(null)
 
+  const [usuarioActualId, setUsuarioActualId] = useState<string>('')
+  const [docenteVisitante, setDocenteVisitante] = useState<any>(null)
   const [proyectoRaw, setProyectoRaw] = useState<any>(null)
   const [docente, setDocente] = useState<any>(null)
   const [plan, setPlan] = useState<any>(null)
@@ -78,6 +93,7 @@ function ContenidoVerProyecto() {
   }
 
   useEffect(() => {
+    setMounted(true)
     async function cargar() {
       if (!proyectoId) {
         setCargando(false)
@@ -85,10 +101,30 @@ function ContenidoVerProyecto() {
       }
 
       try {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) {
+          router.push('/')
+          return
+        }
+        setUsuarioActualId(user.id)
+
+        // Cargar perfil del docente visitante para permitir clonación si es compartido
+        const { data: docActual } = await supabase
+          .from('docentes')
+          .select('*, instituciones(*)')
+          .eq('id', user.id)
+          .maybeSingle()
+
+        if (docActual) {
+          setDocenteVisitante(docActual)
+        }
+
+        // Permitir lectura si el usuario es el dueño O si el proyecto está compartido en la comunidad
         const { data, error } = await supabase
           .from('planificaciones_microcurriculares')
           .select('*, instituciones(*)')
           .eq('id', proyectoId)
+          .or(`docente_id.eq.${user.id},compartir_comunidad.eq.true`)
           .maybeSingle()
 
         if (error || !data) {
@@ -194,9 +230,25 @@ function ContenidoVerProyecto() {
       }
     }
     cargar()
-  }, [proyectoId])
+  }, [proyectoId, router])
+
+  // Verificación estricta de propiedad del documento
+  const esDueno = Boolean(
+    proyectoRaw &&
+    usuarioActualId &&
+    String(proyectoRaw.docente_id || '').trim() === String(usuarioActualId).trim()
+  )
 
   const handleGuardarCambios = async () => {
+    if (!esDueno || !proyectoId || !usuarioActualId) {
+      setModalAlerta({
+        tipo: 'info',
+        titulo: 'Modo solo lectura',
+        mensaje: 'Este proyecto interdisciplinar pertenece a otro docente. Clónalo a tu cuenta para editarlo libremente.',
+      })
+      return
+    }
+
     setGuardando(true)
     setMensaje(null)
     try {
@@ -211,6 +263,7 @@ function ContenidoVerProyecto() {
           filas_saberes: plan
         })
         .eq('id', proyectoId)
+        .eq('docente_id', usuarioActualId)
 
       if (error) throw error
 
@@ -220,6 +273,74 @@ function ContenidoVerProyecto() {
       setMensaje({ tipo: 'error', texto: 'Error al guardar los cambios: ' + e.message })
     } finally {
       setGuardando(false)
+    }
+  }
+
+  const handleClonarProyecto = async () => {
+    if (!proyectoRaw || !usuarioActualId) return
+
+    if (esDueno) {
+      setModalAlerta({
+        tipo: 'info',
+        titulo: 'No se puede clonar',
+        mensaje: 'Este proyecto te pertenece y no se puede clonar.',
+      })
+      return
+    }
+
+    setClonando(true)
+    try {
+      const instVisitante = docenteVisitante?.institutions || docenteVisitante?.instituciones
+      const anioDestino = instVisitante?.anio_lectivo_activo || proyectoRaw.anio_lectivo || '2026-2027'
+      const nombreNuevoDueno =
+        `${docenteVisitante?.nombres || ''} ${docenteVisitante?.apellidos || ''}`.trim() ||
+        'Docente Educamet'
+
+      const copiaProfunda = JSON.parse(JSON.stringify(proyectoRaw))
+      const { id, created_at, updated_at, copias_count, instituciones, ...camposHeredados } = copiaProfunda
+
+      const payloadNuevoProyecto: Record<string, any> = {
+        ...camposHeredados,
+        docente_id: usuarioActualId,
+        institucion_id: docenteVisitante?.institucion_id || null,
+        autor_nombre: nombreNuevoDueno,
+        anio_lectivo: anioDestino,
+        paralelo: proyectoRaw.paralelo || 'A',
+        titulo_sia: `${proyectoRaw.titulo_sia || plan?.titulo || 'Proyecto Interdisciplinar'} (Copia)`,
+        compartir_comunidad: false,
+        copias_count: 0,
+      }
+
+      const { data: nuevoRegistro, error } = await supabase
+        .from('planificaciones_microcurriculares')
+        .insert([payloadNuevoProyecto])
+        .select('id')
+        .single()
+
+      if (error || !nuevoRegistro?.id) {
+        throw new Error(error?.message || 'No se pudo copiar el proyecto en tu cuenta.')
+      }
+
+      await supabase.rpc('incrementar_copias_microcurricular', { plan_uuid: proyectoRaw.id })
+
+      setModalAlerta({
+        tipo: 'exito',
+        titulo: '¡Proyecto clonado con éxito!',
+        mensaje: 'Se ha guardado una copia independiente en tu cuenta personal para que lo edites con tus datos. El proyecto original permanece intacto.',
+        accionTexto: 'Abrir mi copia',
+        onConfirmar: () => {
+          setModalAlerta(null)
+          router.push(`/docente/proyecto-interdisciplinar/ver?id=${nuevoRegistro.id}`)
+        },
+      })
+    } catch (e: any) {
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al clonar',
+        mensaje: e.message || 'No se pudo clonar el proyecto interdisciplinar.',
+      })
+    } finally {
+      setClonando(false)
     }
   }
 
@@ -437,64 +558,531 @@ function ContenidoVerProyecto() {
       doc.save(`Proyecto_Interdisciplinar_${proyectoRaw?.grado_curso || '8vo_EGB'}.pdf`)
     } catch (e) {
       console.error(e)
-      alert('Error al generar el PDF del proyecto.')
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al generar PDF',
+        mensaje: 'No se pudo generar el archivo PDF del proyecto.',
+      })
     } finally {
       setGenerandoPdf(false)
     }
   }
 
-  const handleDescargarWord = () => {
+  // Exportación nativa a .DOCX (OpenXML) con tablas y rúbricas completas
+  const handleDescargarWord = async () => {
+    if (!plan) return
     setGenerandoWord(true)
     try {
-      const elemento = document.getElementById('imprimible-proyecto')
-      if (!elemento) return
+      const docx = await import('docx')
+      const {
+        Document,
+        Packer,
+        Paragraph,
+        Table,
+        TableRow,
+        TableCell,
+        TextRun,
+        WidthType,
+        AlignmentType,
+        BorderStyle,
+        VerticalAlign,
+      } = docx
 
-      const contenidoHtml = elemento.innerHTML
+      const bordeNegro = { style: BorderStyle.SINGLE, size: 6, color: '000000' }
+      const bordesCelda = { top: bordeNegro, bottom: bordeNegro, left: bordeNegro, right: bordeNegro }
+      const margenesCelda = { top: 75, bottom: 75, left: 100, right: 100 }
 
-      const wordTemplate = `
-        <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-        <head>
-          <meta charset='utf-8'>
-          <title>Proyecto Interdisciplinar</title>
-          <style>
-            @page Section1 {
-              size: 595.3pt 841.9pt;
-              margin: 34pt 34pt 34pt 34pt;
-              mso-header-margin: 18pt;
-              mso-footer-margin: 18pt;
-              mso-paper-source: 0;
-            }
-            div.Section1 { page: Section1; }
-            body { font-family: "Calibri", "Arial", sans-serif; font-size: 8.5pt; color: #000; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 8pt; }
-            th, td { border: 1pt solid #000; padding: 4pt; vertical-align: top; }
-            th, .bg-header { background-color: #d9e2f3; font-weight: bold; text-align: center; }
-            .bg-sub-header { background-color: #ededed; font-weight: bold; text-align: center; }
-            .info-box { border: 1pt solid #000; padding: 6pt; margin-bottom: 8pt; }
-            .main-title { font-size: 11pt; font-weight: bold; text-align: center; text-transform: uppercase; margin-bottom: 8pt; }
-            .section-subtitle { font-size: 9.5pt; font-weight: bold; margin: 8pt 0 4pt 0; }
-          </style>
-        </head>
-        <body>
-          <div class="Section1">
-            ${contenidoHtml}
-          </div>
-        </body>
-        </html>
-      `
+      const COLOR_AZUL = 'D9E2F3'
+      const COLOR_GRIS = 'EDEDED'
+      const COLOR_NOTA = 'F8FAFC'
 
-      const blob = new Blob(['\ufeff', wordTemplate], { type: 'application/msword' })
+      const crearParrafos = (
+        texto: string,
+        opts?: { bold?: boolean; italic?: boolean; size?: number; align?: any; prefixBold?: string }
+      ) => {
+        const lineas = String(texto || '')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+
+        if (lineas.length === 0) {
+          return [
+            new Paragraph({
+              alignment: opts?.align || AlignmentType.LEFT,
+              spacing: { after: 35 },
+              children: [
+                ...(opts?.prefixBold
+                  ? [new TextRun({ text: opts.prefixBold, bold: true, size: opts?.size || 17, font: 'Calibri' })]
+                  : []),
+                new TextRun({
+                  text: 'N/A',
+                  bold: opts?.bold,
+                  italics: opts?.italic,
+                  size: opts?.size || 17,
+                  font: 'Calibri',
+                }),
+              ],
+            }),
+          ]
+        }
+
+        return lineas.map(
+          (linea, idx) =>
+            new Paragraph({
+              alignment: opts?.align || AlignmentType.LEFT,
+              spacing: { after: 35 },
+              children: [
+                ...(idx === 0 && opts?.prefixBold
+                  ? [new TextRun({ text: opts.prefixBold, bold: true, size: opts?.size || 17, font: 'Calibri' })]
+                  : []),
+                new TextRun({
+                  text: linea,
+                  bold: opts?.bold,
+                  italics: opts?.italic,
+                  size: opts?.size || 17,
+                  font: 'Calibri',
+                }),
+              ],
+            })
+        )
+      }
+
+      const celda = (
+        children: any[],
+        opts?: {
+          colSpan?: number
+          rowSpan?: number
+          fill?: string
+          widthPct?: number
+          vAlign?: any
+        }
+      ) =>
+        new TableCell({
+          columnSpan: opts?.colSpan,
+          rowSpan: opts?.rowSpan,
+          borders: bordesCelda,
+          margins: margenesCelda,
+          verticalAlign: opts?.vAlign || VerticalAlign.TOP,
+          shading: opts?.fill ? { fill: opts.fill } : undefined,
+          width: opts?.widthPct ? { size: opts.widthPct, type: WidthType.PERCENTAGE } : undefined,
+          children,
+        })
+
+      const nombreInst = proyectoRaw?.instituciones?.nombre_institucion || '16 DE ABRIL'
+      const anioLectivo = proyectoRaw?.instituciones?.anio_lectivo_activo || '2026–2027'
+      const gradoParalelo = `${proyectoRaw?.grado_curso || ''} "${proyectoRaw?.paralelo || 'A'}"`
+
+      // 1. TABLA DATOS INFORMATIVOS
+      const tablaDatos = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              celda(crearParrafos('DATOS INFORMATIVOS', { bold: true, size: 18 }), { colSpan: 2, fill: COLOR_AZUL }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(nombreInst, { prefixBold: 'Institución educativa: ', size: 17 }), { widthPct: 50 }),
+              celda(crearParrafos(anioLectivo, { prefixBold: 'Año lectivo: ', size: 17 }), { widthPct: 50 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(gradoParalelo, { prefixBold: 'Grado/Curso y paralelo: ', size: 17 }), { widthPct: 50 }),
+              celda(crearParrafos(nombreDocenteStr, { prefixBold: 'Docentes: ', size: 17 }), { widthPct: 50 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(`${proyectoRaw?.no_semanas || 2} semanas`, { prefixBold: 'Duración: ', size: 17 }), { widthPct: 50 }),
+              celda(crearParrafos(`${proyectoRaw?.trimestre || '1'}`, { prefixBold: 'Trimestre: ', size: 17 }), { widthPct: 50 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(proyectoRaw?.asignaturas_conexion || 'N/A', { prefixBold: 'Asignaturas: ', size: 17 }), { colSpan: 2 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(
+                crearParrafos(`“${plan.titulo || ''}”`, { prefixBold: 'Proyecto interdisciplinar: ', bold: true, size: 18 }),
+                { colSpan: 2 }
+              ),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(plan.objetivo_proyecto || '', { prefixBold: 'Objetivo del proyecto: ', size: 17 }), { colSpan: 2 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(plan.descripcion_proyecto || '', { prefixBold: 'Descripción del proyecto: ', size: 17 }), { colSpan: 2 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(plan.desafio || '', { prefixBold: 'Desafío: ', italic: true, size: 17 }), { colSpan: 2 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              celda(crearParrafos(plan.producto || '', { prefixBold: 'Producto: ', bold: true, size: 17 }), { colSpan: 2 }),
+            ],
+          }),
+        ],
+      })
+
+      // 2. TABLA MATRIZ CURRICULAR
+      const filasMatriz = (plan.matriz_curricular || []).map(
+        (m: any) =>
+          new TableRow({
+            children: [
+              celda(crearParrafos(m.asignatura || '', { bold: true, size: 16 }), { widthPct: 13 }),
+              celda(crearParrafos(m.competencias_especificas || '', { size: 16 }), { widthPct: 22 }),
+              celda(crearParrafos(m.indicadores_evaluacion || '', { size: 16 }), { widthPct: 20 }),
+              celda(crearParrafos(m.saberes_declarativos || '', { size: 16 }), { widthPct: 15 }),
+              celda(crearParrafos(m.saberes_procedimentales || '', { size: 16 }), { widthPct: 15 }),
+              celda(crearParrafos(m.saberes_actitudinales || '', { size: 16 }), { widthPct: 15 }),
+            ],
+          })
+      )
+
+      const tablaMatriz = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            tableHeader: true,
+            children: [
+              celda(crearParrafos('Asignatura', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                rowSpan: 2,
+                fill: COLOR_AZUL,
+                vAlign: VerticalAlign.CENTER,
+                widthPct: 13,
+              }),
+              celda(crearParrafos('Competencias específicas', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                rowSpan: 2,
+                fill: COLOR_AZUL,
+                vAlign: VerticalAlign.CENTER,
+                widthPct: 22,
+              }),
+              celda(crearParrafos('Indicadores de evaluación', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                rowSpan: 2,
+                fill: COLOR_AZUL,
+                vAlign: VerticalAlign.CENTER,
+                widthPct: 20,
+              }),
+              celda(crearParrafos('Saberes', { bold: true, size: 16, align: AlignmentType.CENTER }), {
+                colSpan: 3,
+                fill: COLOR_AZUL,
+                vAlign: VerticalAlign.CENTER,
+                widthPct: 45,
+              }),
+            ],
+          }),
+          new TableRow({
+            tableHeader: true,
+            children: [
+              celda(crearParrafos('Declarativos', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 15 }),
+              celda(crearParrafos('Procedimentales', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 15 }),
+              celda(crearParrafos('Actitudinales', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 15 }),
+            ],
+          }),
+          ...filasMatriz,
+        ],
+      })
+
+      // 3. TABLA FASES GENERALES
+      const tablaFases = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            tableHeader: true,
+            children: [
+              celda(crearParrafos('Fase', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 25 }),
+              celda(crearParrafos('Pregunta orientadora', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 40 }),
+              celda(crearParrafos('Resultado', { bold: true, size: 16, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 35 }),
+            ],
+          }),
+          ...(plan.fases_proyecto || []).map(
+            (f: any) =>
+              new TableRow({
+                children: [
+                  celda(crearParrafos(f.fase || '', { bold: true, size: 16 }), { widthPct: 25 }),
+                  celda(crearParrafos(f.pregunta_orientadora || '', { italic: true, size: 16 }), { widthPct: 40 }),
+                  celda(crearParrafos(f.resultado || '', { bold: true, size: 16 }), { widthPct: 35 }),
+                ],
+              })
+          ),
+        ],
+      })
+
+      const elementosDoc: any[] = [
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 140 },
+          children: [
+            new TextRun({
+              text: 'PROYECTO INTERDISCIPLINAR PARA LA EVALUACIÓN SUMATIVA',
+              bold: true,
+              size: 22,
+              font: 'Calibri',
+            }),
+          ],
+        }),
+        tablaDatos,
+        new Paragraph({
+          spacing: { before: 140, after: 80 },
+          children: [new TextRun({ text: 'Planificación del proyecto interdisciplinar', bold: true, size: 19, font: 'Calibri' })],
+        }),
+        tablaMatriz,
+        new Paragraph({
+          spacing: { before: 140, after: 80 },
+          children: [new TextRun({ text: 'FASES', bold: true, size: 19, font: 'Calibri' })],
+        }),
+        tablaFases,
+        new Paragraph({
+          spacing: { before: 160, after: 80 },
+          children: [
+            new TextRun({
+              text: 'PLANIFICACIÓN POR ASIGNATURA (FASES, ACTIVIDADES Y RECURSOS)',
+              bold: true,
+              size: 19,
+              font: 'Calibri',
+            }),
+          ],
+        }),
+      ]
+
+      // 4. TABLAS POR ASIGNATURA
+      ;(plan.actividades_por_materia || []).forEach((asigItem: any, idx: number) => {
+        const tablaAsig = new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(
+                  crearParrafos(`${idx + 1}. (${String(asigItem.asignatura || '').toUpperCase()}): PROYECTO INTERDISCIPLINARIO – SEMANA 1 y 2`, {
+                    bold: true,
+                    size: 17,
+                  }),
+                  { colSpan: 3, fill: COLOR_AZUL }
+                ),
+              ],
+            }),
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(crearParrafos('FASE:', { bold: true, size: 16 }), { fill: COLOR_GRIS, widthPct: 22 }),
+                celda(crearParrafos('ACTIVIDADES', { bold: true, size: 16 }), { fill: COLOR_GRIS, widthPct: 54 }),
+                celda(crearParrafos('RECURSOS', { bold: true, size: 16 }), { fill: COLOR_GRIS, widthPct: 24 }),
+              ],
+            }),
+            ...(asigItem.fases || []).map(
+              (f: any) =>
+                new TableRow({
+                  children: [
+                    celda(crearParrafos(f.fase_titulo || '', { bold: true, size: 16 }), { widthPct: 22 }),
+                    celda(
+                      [
+                        ...crearParrafos(f.pregunta_orientadora || '', { prefixBold: 'Pregunta orientadora: ', italic: true, size: 16 }),
+                        ...crearParrafos('Actividades:', { bold: true, size: 16 }),
+                        ...crearParrafos(f.actividades || '', { size: 16 }),
+                      ],
+                      { widthPct: 54 }
+                    ),
+                    celda(crearParrafos(f.recursos || '', { size: 16 }), { widthPct: 24 }),
+                  ],
+                })
+            ),
+          ],
+        })
+
+        elementosDoc.push(tablaAsig, new Paragraph({ text: '', spacing: { after: 120 } }))
+      })
+
+      // 5. RÚBRICAS ANALÍTICAS DISCIPLINARES
+      elementosDoc.push(
+        new Paragraph({
+          spacing: { before: 120, after: 80 },
+          children: [
+            new TextRun({
+              text: '1. INSTRUMENTOS DE EVALUACIÓN DISCIPLINAR POR ASIGNATURA (RÚBRICAS ANALÍTICAS)',
+              bold: true,
+              size: 19,
+              font: 'Calibri',
+            }),
+          ],
+        })
+      )
+
+      ;(plan.rubricas_disciplinares_por_materia || []).forEach((rubAsig: any, rIdx: number) => {
+        const tablaRub = new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(
+                  crearParrafos(
+                    `1.${rIdx + 1}. RÚBRICA ANALÍTICA DISCIPLINAR: ${String(rubAsig.asignatura || '').toUpperCase()} (Puntaje máximo: 16 puntos)`,
+                    { bold: true, size: 16 }
+                  ),
+                  { colSpan: 5, fill: COLOR_AZUL }
+                ),
+              ],
+            }),
+            new TableRow({
+              tableHeader: true,
+              children: [
+                celda(crearParrafos(`Criterio disciplinar (${rubAsig.asignatura})`, { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_GRIS, widthPct: 20 }),
+                celda(crearParrafos('4 – Logro destacado', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_GRIS, widthPct: 20 }),
+                celda(crearParrafos('3 – Logro esperado', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_GRIS, widthPct: 20 }),
+                celda(crearParrafos('2 – En proceso', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_GRIS, widthPct: 20 }),
+                celda(crearParrafos('1 – Requiere apoyo', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_GRIS, widthPct: 20 }),
+              ],
+            }),
+            ...(rubAsig.criterios || []).map(
+              (crit: any) =>
+                new TableRow({
+                  children: [
+                    celda(crearParrafos(crit.criterio || '', { bold: true, size: 15 }), { widthPct: 20 }),
+                    celda(crearParrafos(crit.destacado || '', { size: 15 }), { widthPct: 20 }),
+                    celda(crearParrafos(crit.esperado || '', { size: 15 }), { widthPct: 20 }),
+                    celda(crearParrafos(crit.proceso || '', { size: 15 }), { widthPct: 20 }),
+                    celda(crearParrafos(crit.apoyo || '', { size: 15 }), { widthPct: 20 }),
+                  ],
+                })
+            ),
+          ],
+        })
+
+        elementosDoc.push(tablaRub, new Paragraph({ text: '', spacing: { after: 100 } }))
+      })
+
+      // 6. RÚBRICA INTERDISCIPLINAR ÚNICA
+      elementosDoc.push(
+        new Paragraph({
+          spacing: { before: 120, after: 80 },
+          children: [
+            new TextRun({
+              text: '2. INSTRUMENTO DE EVALUACIÓN INTERDISCIPLINAR (PRODUCTO FINAL COMÚN)',
+              bold: true,
+              size: 19,
+              font: 'Calibri',
+            }),
+          ],
+        })
+      )
+
+      const tablaRubInter = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            tableHeader: true,
+            children: [
+              celda(crearParrafos('Criterio interdisciplinar', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 20 }),
+              celda(crearParrafos('4 – Logro destacado', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 20 }),
+              celda(crearParrafos('3 – Logro esperado', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 20 }),
+              celda(crearParrafos('2 – En proceso', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 20 }),
+              celda(crearParrafos('1 – Requiere apoyo', { bold: true, size: 15, align: AlignmentType.CENTER }), { fill: COLOR_AZUL, widthPct: 20 }),
+            ],
+          }),
+          ...(plan.rubrica_interdisciplinar || []).map(
+            (r: any) =>
+              new TableRow({
+                children: [
+                  celda(crearParrafos(r.criterio || '', { bold: true, size: 15 }), { widthPct: 20 }),
+                  celda(crearParrafos(r.destacado || '', { size: 15 }), { widthPct: 20 }),
+                  celda(crearParrafos(r.esperado || '', { size: 15 }), { widthPct: 20 }),
+                  celda(crearParrafos(r.proceso || '', { size: 15 }), { widthPct: 20 }),
+                  celda(crearParrafos(r.apoyo || '', { size: 15 }), { widthPct: 20 }),
+                ],
+              })
+          ),
+        ],
+      })
+
+      const tablaEscalaNota = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              celda(
+                crearParrafos(
+                  'Puntaje máximo interdisciplinar: 24 puntos (6 criterios × 4 pts). Conversión sobre 10: Calificación interdisciplinar = (puntaje obtenido ÷ 24) × 10.\nCálculo de la Nota Final de Evaluación Sumativa en cada asignatura: Nota Final = (Calificación Disciplinar de la Materia + Calificación Interdisciplinar del Producto) ÷ 2.',
+                  { size: 15 }
+                ),
+                { fill: COLOR_NOTA }
+              ),
+            ],
+          }),
+        ],
+      })
+
+      // 7. FIRMAS DE RESPONSABILIDAD
+      const tablaFirmas = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              celda(
+                crearParrafos(`REALIZADO POR:\n\n\n\n${nombreDocenteStr}\nFECHA: ______________________`, { size: 16 }),
+                { widthPct: 33.33 }
+              ),
+              celda(
+                crearParrafos('REVISADO POR:\n\n\n\nComisión Técnico-Pedagógica\nFECHA: ______________________', { size: 16 }),
+                { widthPct: 33.33 }
+              ),
+              celda(
+                crearParrafos('APROBADO POR:\n\n\n\nAutoridad Institucional\nFECHA: ______________________', { size: 16 }),
+                { widthPct: 33.34 }
+              ),
+            ],
+          }),
+        ],
+      })
+
+      elementosDoc.push(
+        tablaRubInter,
+        new Paragraph({ text: '', spacing: { after: 80 } }),
+        tablaEscalaNota,
+        new Paragraph({ text: '', spacing: { after: 160 } }),
+        tablaFirmas
+      )
+
+      const doc = new Document({
+        sections: [
+          {
+            properties: {
+              page: {
+                margin: { top: 650, right: 650, bottom: 650, left: 650 },
+              },
+            },
+            children: elementosDoc,
+          },
+        ],
+      })
+
+      const blob = await Packer.toBlob(doc)
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `Proyecto_Interdisciplinar_${proyectoRaw?.grado_curso || '8vo_EGB'}.doc`
+      a.download = `Proyecto_Interdisciplinar_${proyectoRaw?.grado_curso || '8vo_EGB'}.docx`
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-    } catch (e) {
+    } catch (e: any) {
       console.error(e)
-      alert('Error al generar el archivo Word.')
+      setModalAlerta({
+        tipo: 'error',
+        titulo: 'Error al exportar Word (.docx)',
+        mensaje: e.message || 'No se pudo generar el documento Word.',
+      })
     } finally {
       setGenerandoWord(false)
     }
@@ -516,54 +1104,142 @@ function ContenidoVerProyecto() {
       <div className="p-12 text-center text-xs font-bold text-slate-500 bg-white rounded-3xl border border-slate-200 max-w-xl mx-auto my-12 space-y-3">
         <p>No se encontró la información del proyecto interdisciplinar (ID: {proyectoId || 'Sin ID'}).</p>
         <button
-          onClick={() => router.push('/docente/planificador')}
-          className="px-4 py-2 bg-[#4b4c99] text-white rounded-xl text-xs font-bold"
+          onClick={() => router.push(origenURL === 'comunidad' ? '/docente/comunidad' : '/docente/planificador')}
+          className="px-4 py-2 bg-[#4b4c99] text-white rounded-xl text-xs font-bold cursor-pointer"
         >
-          Volver a Mis Planificaciones
+          {origenURL === 'comunidad' ? 'Volver al Banco Colaborativo' : 'Volver a Mis Planificaciones'}
         </button>
       </div>
     )
   }
 
+  const vieneDeComunidad = !esDueno || origenURL === 'comunidad'
+
   return (
     <div className="min-h-screen bg-slate-100 p-3 md:p-6 print:p-0 print:bg-white font-sans space-y-4 w-full relative">
       
+      {/* MODAL FLOTANTE CON FONDO DESENFOCADO */}
+      {modalAlerta && mounted && createPortal(
+        <div
+          onClick={() => setModalAlerta(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-4 transition-all duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[32px] max-w-md w-full p-7 md:p-8 shadow-2xl border border-slate-200/90 text-center space-y-5 animate-in zoom-in-95 duration-200"
+          >
+            <div
+              className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center shadow-2xs ${
+                modalAlerta.tipo === 'exito'
+                  ? 'bg-[#45b3a5]/15 text-[#2e857a] border border-[#45b3a5]/30'
+                  : modalAlerta.tipo === 'error'
+                  ? 'bg-[#de5860]/15 text-[#de5860] border border-[#de5860]/30'
+                  : 'bg-[#4b4c99]/10 text-[#4b4c99] border border-[#4b4c99]/20'
+              }`}
+            >
+              {modalAlerta.tipo === 'exito' ? (
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.8" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              ) : modalAlerta.tipo === 'error' ? (
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                </svg>
+              ) : (
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z" />
+                </svg>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-black text-slate-900 tracking-tight uppercase">
+                {modalAlerta.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-600 leading-relaxed">
+                {modalAlerta.mensaje}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setModalAlerta(null)}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
+              >
+                Cerrar
+              </button>
+
+              {modalAlerta.accionTexto && modalAlerta.onConfirmar && (
+                <button
+                  type="button"
+                  onClick={modalAlerta.onConfirmar}
+                  style={{ backgroundColor: '#4b4c99' }}
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition shadow-sm cursor-pointer"
+                >
+                  {modalAlerta.accionTexto}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* BARRA SUPERIOR DE ACCIONES */}
-      <div className="w-full bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 print:hidden">
+      <div className="w-full bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 print:hidden">
         <div>
           <button
-            onClick={() => router.push('/docente/planificador')}
-            className="text-xs font-bold text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5 cursor-pointer mb-1"
+            onClick={() => router.push(vieneDeComunidad ? '/docente/comunidad' : '/docente/planificador')}
+            className="text-xs font-bold text-slate-500 hover:text-[#4b4c99] transition flex items-center gap-1.5 cursor-pointer mb-1"
           >
-            ← Volver al Panel
+            {vieneDeComunidad ? '← Volver al Banco Colaborativo' : '← Volver al Panel'}
           </button>
           <h1 className="text-base font-bold text-slate-900">
             {plan.titulo || 'Proyecto Interdisciplinar Oficial'}
           </h1>
           <p className="text-[11px] text-slate-500">
-            {modoEdicion ? '✨ Modo Edición Activo: Modifica los campos de texto directamente' : 'Evaluación Sumativa Trimestral'}
+            {!esDueno
+              ? 'Vista previa compartida (solo lectura) • Clona este proyecto para adaptarlo a tu aula'
+              : modoEdicion
+              ? 'Modo Edición Activo: Modifica los campos de texto directamente'
+              : 'Evaluación Sumativa Trimestral'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setModoEdicion(!modoEdicion)}
-            className={`px-3.5 py-2 text-xs font-bold rounded-xl transition cursor-pointer border ${
-              modoEdicion ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-            }`}
-          >
-            {modoEdicion ? '✕ Terminar Edición' : 'Editar Planificación'}
-          </button>
+        <div className="flex items-center gap-2 flex-wrap justify-start lg:justify-end">
+          {esDueno ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setModoEdicion(!modoEdicion)}
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl transition cursor-pointer border ${
+                  modoEdicion ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                }`}
+              >
+                {modoEdicion ? '✕ Terminar Edición' : 'Editar Planificación'}
+              </button>
 
-          {modoEdicion && (
+              {modoEdicion && (
+                <button
+                  type="button"
+                  onClick={handleGuardarCambios}
+                  disabled={guardando}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs disabled:opacity-50"
+                >
+                  {guardando ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              )}
+            </>
+          ) : (
             <button
               type="button"
-              onClick={handleGuardarCambios}
-              disabled={guardando}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs disabled:opacity-50"
+              onClick={handleClonarProyecto}
+              disabled={clonando}
+              style={{ backgroundColor: '#f6c358', color: '#262161' }}
+              className="px-4 py-2 font-black text-xs rounded-xl shadow-2xs hover:opacity-95 transition cursor-pointer disabled:opacity-50"
             >
-              {guardando ? 'Guardando...' : 'Guardar Cambios'}
+              {clonando ? 'Clonando...' : 'Clonar proyecto a mi cuenta'}
             </button>
           )}
 
@@ -581,15 +1257,15 @@ function ContenidoVerProyecto() {
             type="button"
             onClick={handleDescargarWord}
             disabled={generandoWord}
-            className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-2xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
           >
-            {generandoWord ? 'Generando Word...' : 'Descargar Word'}
+            {generandoWord ? 'Generando Word...' : 'Descargar Word (.docx)'}
           </button>
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-2xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
           >
             Imprimir
           </button>
@@ -636,7 +1312,7 @@ function ContenidoVerProyecto() {
           
           <div className="my-1.5">
             <strong>Proyecto interdisciplinar:</strong>{' '}
-            {modoEdicion ? (
+            {modoEdicion && esDueno ? (
               <input
                 type="text"
                 value={plan.titulo || ''}
@@ -650,7 +1326,7 @@ function ContenidoVerProyecto() {
 
           <div className="my-1.5">
             <strong>Objetivo del proyecto:</strong>{' '}
-            {modoEdicion ? (
+            {modoEdicion && esDueno ? (
               <textarea
                 rows={3}
                 value={plan.objetivo_proyecto || ''}
@@ -664,7 +1340,7 @@ function ContenidoVerProyecto() {
 
           <div className="my-1.5">
             <strong>Descripción del proyecto:</strong>{' '}
-            {modoEdicion ? (
+            {modoEdicion && esDueno ? (
               <textarea
                 rows={4}
                 value={plan.descripcion_proyecto || ''}
@@ -678,7 +1354,7 @@ function ContenidoVerProyecto() {
 
           <div className="my-1.5">
             <strong>Desafío:</strong>{' '}
-            {modoEdicion ? (
+            {modoEdicion && esDueno ? (
               <textarea
                 rows={2}
                 value={plan.desafio || ''}
@@ -692,7 +1368,7 @@ function ContenidoVerProyecto() {
 
           <div className="my-1.5">
             <strong>Producto:</strong>{' '}
-            {modoEdicion ? (
+            {modoEdicion && esDueno ? (
               <textarea
                 rows={2}
                 value={plan.producto || ''}
@@ -729,7 +1405,7 @@ function ContenidoVerProyecto() {
                 <tr key={idx} className="align-top">
                   <td className="border border-black p-1.5 font-bold">{item.asignatura}</td>
                   <td className="border border-black p-1.5 text-justify">
-                    {modoEdicion ? (
+                    {modoEdicion && esDueno ? (
                       <textarea
                         rows={5}
                         value={item.competencias_especificas || ''}
@@ -745,7 +1421,7 @@ function ContenidoVerProyecto() {
                     )}
                   </td>
                   <td className="border border-black p-1.5 text-justify">
-                    {modoEdicion ? (
+                    {modoEdicion && esDueno ? (
                       <textarea
                         rows={5}
                         value={item.indicadores_evaluacion || ''}
@@ -761,7 +1437,7 @@ function ContenidoVerProyecto() {
                     )}
                   </td>
                   <td className="border border-black p-1.5">
-                    {modoEdicion ? (
+                    {modoEdicion && esDueno ? (
                       <textarea
                         rows={5}
                         value={item.saberes_declarativos || ''}
@@ -777,7 +1453,7 @@ function ContenidoVerProyecto() {
                     )}
                   </td>
                   <td className="border border-black p-1.5">
-                    {modoEdicion ? (
+                    {modoEdicion && esDueno ? (
                       <textarea
                         rows={5}
                         value={item.saberes_procedimentales || ''}
@@ -793,7 +1469,7 @@ function ContenidoVerProyecto() {
                     )}
                   </td>
                   <td className="border border-black p-1.5">
-                    {modoEdicion ? (
+                    {modoEdicion && esDueno ? (
                       <textarea
                         rows={5}
                         value={item.saberes_actitudinales || ''}
@@ -872,7 +1548,7 @@ function ContenidoVerProyecto() {
                         <strong>Pregunta orientadora:</strong> {fase.pregunta_orientadora}
                       </p>
                       <strong className="block text-[8.5pt] uppercase mb-1">Actividades:</strong>
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={4}
                           value={fase.actividades || ''}
@@ -888,7 +1564,7 @@ function ContenidoVerProyecto() {
                       )}
                     </td>
                     <td className="border border-black p-2">
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={4}
                           value={fase.recursos || ''}
@@ -943,7 +1619,7 @@ function ContenidoVerProyecto() {
                 {(rubAsig.criterios || []).map((crit: any, cIdx: number) => (
                   <tr key={cIdx} className="align-top text-[8pt]">
                     <td className="border border-black p-1.5 font-bold">
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={3}
                           value={crit.criterio || ''}
@@ -959,7 +1635,7 @@ function ContenidoVerProyecto() {
                       )}
                     </td>
                     <td className="border border-black p-1.5">
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={3}
                           value={crit.destacado || ''}
@@ -975,7 +1651,7 @@ function ContenidoVerProyecto() {
                       )}
                     </td>
                     <td className="border border-black p-1.5">
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={3}
                           value={crit.esperado || ''}
@@ -991,7 +1667,7 @@ function ContenidoVerProyecto() {
                       )}
                     </td>
                     <td className="border border-black p-1.5">
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={3}
                           value={crit.proceso || ''}
@@ -1007,7 +1683,7 @@ function ContenidoVerProyecto() {
                       )}
                     </td>
                     <td className="border border-black p-1.5">
-                      {modoEdicion ? (
+                      {modoEdicion && esDueno ? (
                         <textarea
                           rows={3}
                           value={crit.apoyo || ''}

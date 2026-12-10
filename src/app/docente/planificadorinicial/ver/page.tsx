@@ -12,15 +12,19 @@ export default function VerPlanificacionPage() {
   const searchParams = useSearchParams()
   const planId = searchParams.get('id')
   const formatoURL = searchParams.get('formato')
+  const origenURL = searchParams.get('origen')
 
   const [plan, setPlan] = useState<any>(null)
   const [docente, setDocente] = useState<any>(null)
   const [institucion, setInstitucion] = useState<any>(null)
+  const [usuarioActualId, setUsuarioActualId] = useState<string>('')
+  const [docenteVisitante, setDocenteVisitante] = useState<any>(null)
   const [cargando, setCargando] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
   const [guardandoCambios, setGuardandoCambios] = useState(false)
+  const [clonando, setClonando] = useState(false)
 
-  // Selector entre las 3 pestañas
+  // Selector entre las pestañas de formato
   const [formatoActivo, setFormatoActivo] = useState<'oficial' | 'actualizado' | 'horizontal'>(
     formatoURL === 'oficial' ? 'oficial' : formatoURL === 'actualizado' ? 'actualizado' : 'horizontal'
   )
@@ -41,13 +45,30 @@ export default function VerPlanificacionPage() {
 
   const cargarPlanificacion = async () => {
     try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) {
+        router.push('/')
+        return
+      }
+      setUsuarioActualId(user.id)
+
+      // Cargar perfil del usuario autenticado (para clonación si viene desde comunidad)
+      const { data: docActual } = await supabase
+        .from('docentes')
+        .select('*, instituciones(*)')
+        .eq('id', user.id)
+        .maybeSingle()
+      if (docActual) setDocenteVisitante(docActual)
+
+      // Permitir lectura si el usuario es el dueño O si la planificación está compartida en comunidad
       const { data: planData, error } = await supabase
         .from('planificaciones_microcurriculares')
         .select('*')
         .eq('id', planId)
+        .or(`docente_id.eq.${user.id},compartir_comunidad.eq.true`)
         .maybeSingle()
 
-      if (error || !planData) throw error || new Error('No se encontró el plan')
+      if (error || !planData) throw error || new Error('No se encontró el plan o no es público')
       setPlan(planData)
 
       setTituloSia(planData.titulo_sia || '')
@@ -57,6 +78,7 @@ export default function VerPlanificacionPage() {
       setBloquesCompetencias(planData.bloques_competencias || [])
       setSemanas(planData.semanas || [])
 
+      // Datos del autor original para el encabezado y firmas del documento
       if (planData?.docente_id) {
         const { data: docData } = await supabase
           .from('docentes')
@@ -75,6 +97,8 @@ export default function VerPlanificacionPage() {
       setCargando(false)
     }
   }
+
+  const esDueno = Boolean(plan && usuarioActualId && String(plan.docente_id).trim() === String(usuarioActualId).trim())
 
   const obtenerValores = (b: any, tipo: TipoSaber): string[] => {
     const selKey = tipo === 'indicadores' ? 'indicadoresSeleccionados' : `${tipo}Seleccionados`
@@ -101,6 +125,12 @@ export default function VerPlanificacionPage() {
   }
 
   const guardarCambiosDirectos = async () => {
+    // Blindaje: solo el dueño original puede guardar cambios sobre este registro
+    if (!esDueno) {
+      alert('No tienes permiso para editar esta planificación original. Clónala a tu cuenta para adaptarla.')
+      return
+    }
+
     setGuardandoCambios(true)
     try {
       const datosActualizados = {
@@ -116,6 +146,7 @@ export default function VerPlanificacionPage() {
         .from('planificaciones_microcurriculares')
         .update(datosActualizados)
         .eq('id', planId)
+        .eq('docente_id', usuarioActualId)
 
       if (error) throw error
 
@@ -129,17 +160,58 @@ export default function VerPlanificacionPage() {
     }
   }
 
-  const convertirLogoABase64 = async (url: string) => {
+  const handleClonarDesdeVista = async () => {
+    if (!plan || !usuarioActualId || esDueno) return
+    setClonando(true)
     try {
-      const response = await fetch(url)
-      const blob = await response.blob()
-      return new Promise((resolve) => {
-        const reader = new FileReader()
-        reader.onloadend = () => resolve(reader.result)
-        reader.readAsDataURL(blob)
-      })
-    } catch (e) {
-      return null
+      const instVisitante = docenteVisitante?.institutions || docenteVisitante?.instituciones
+      const anioDestino = instVisitante?.anio_lectivo_activo || plan.anio_lectivo || '2026-2027'
+      const nombreNuevoDueno =
+        `${docenteVisitante?.nombres || ''} ${docenteVisitante?.apellidos || ''}`.trim() ||
+        'Docente Educamet'
+
+      const payloadNuevoRegistro: Record<string, any> = {
+        docente_id: usuarioActualId,
+        institucion_id: docenteVisitante?.institucion_id || null,
+        autor_nombre: nombreNuevoDueno,
+        anio_lectivo: anioDestino,
+        asignatura: plan.asignatura,
+        subnivel: plan.subnivel,
+        grado_curso: plan.grado_curso,
+        paralelo: plan.paralelo || 'A',
+        trimestre: plan.trimestre,
+        no_semanas: plan.no_semanas,
+        titulo_sia: `${plan.titulo_sia || plan.asignatura || 'Planificación'} (Copia)`,
+        descripcion_sia: plan.descripcion_sia || '',
+        asignaturas_conexion: plan.asignaturas_conexion || '',
+        competencia_especifica: plan.competencia_especifica || '',
+        bloques_competencias: plan.bloques_competencias ? JSON.parse(JSON.stringify(plan.bloques_competencias)) : [],
+        semanas: plan.semanas ? JSON.parse(JSON.stringify(plan.semanas)) : [],
+        compartir_comunidad: false,
+        copias_count: 0,
+      }
+
+      if (plan.no_ninos !== undefined && plan.no_ninos !== null) {
+        payloadNuevoRegistro.no_ninos = plan.no_ninos
+      }
+
+      const { data: nuevaPlanificacion, error } = await supabase
+        .from('planificaciones_microcurriculares')
+        .insert([payloadNuevoRegistro])
+        .select('id')
+        .single()
+
+      if (error || !nuevaPlanificacion?.id) {
+        throw new Error(error?.message || 'No se pudo crear la copia en tu cuenta.')
+      }
+
+      await supabase.rpc('incrementar_copias_microcurricular', { plan_uuid: plan.id })
+
+      router.push(`/docente/planificadorpiloto/ver?id=${nuevaPlanificacion.id}&formato=${formatoActivo}`)
+    } catch (e: any) {
+      alert('Error al clonar planificación: ' + e.message)
+    } finally {
+      setClonando(false)
     }
   }
 
@@ -200,8 +272,6 @@ export default function VerPlanificacionPage() {
       const autoTable = (await import('jspdf-autotable')).default
 
       const doc = new jsPDF('l', 'mm', 'a4')
-
-      const esInicialOPrep = (plan.grado_curso || '').includes('Inicial') || (plan.grado_curso || '').includes('Preparatoria') || (plan.grado_curso || '').includes('1ero')
 
       // TABLA 1: DATOS INFORMATIVOS
       const t1Body = [
@@ -373,15 +443,18 @@ export default function VerPlanificacionPage() {
       <div className="min-h-screen bg-slate-100 flex items-center justify-center font-sans">
         <div className="bg-white p-8 rounded-3xl shadow-md text-center space-y-4">
           <h2 className="text-base font-bold text-slate-800">No se encontró la planificación solicitada.</h2>
-          <Link href="/docente/planificador" className="inline-block px-5 py-2.5 bg-[#4b4c99] text-white rounded-xl text-xs font-bold">
-            Volver a Piloto Zona 6
+          <Link
+            href={origenURL === 'comunidad' ? '/docente/comunidad' : '/docente/planificador'}
+            className="inline-block px-5 py-2.5 bg-[#4b4c99] text-white rounded-xl text-xs font-bold"
+          >
+            {origenURL === 'comunidad' ? 'Volver al Banco Colaborativo' : 'Volver a Piloto Zona 6'}
           </Link>
         </div>
       </div>
     )
   }
 
-  const esInicialOPrep = (plan.grado_curso || '').includes('Inicial') || (plan.grado_curso || '').includes('Preparatoria') || (plan.grado_curso || '').includes('1ero')
+  const vieneDeComunidad = !esDueno || origenURL === 'comunidad'
 
   return (
     <div className="planificador-app bg-slate-100 min-h-screen p-4 md:p-8 font-sans selection:bg-[#4b4c99] selection:text-white">
@@ -390,8 +463,11 @@ export default function VerPlanificacionPage() {
         {/* BARRA SUPERIOR DE ACCIONES */}
         <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 flex justify-between items-center flex-wrap gap-4 print:hidden">
           <div className="flex items-center gap-4 flex-wrap">
-            <Link href="/docente/planificador" className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 font-bold transition">
-              ← Volver a Piloto Zona 6 por Materia
+            <Link
+              href={vieneDeComunidad ? '/docente/comunidad' : '/docente/planificador'}
+              className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 font-bold transition"
+            >
+              {vieneDeComunidad ? '← Volver al Banco Colaborativo' : '← Volver a Piloto Zona 6 por Materia'}
             </Link>
 
             <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
@@ -415,28 +491,39 @@ export default function VerPlanificacionPage() {
           </div>
 
           <div className="flex gap-2.5 items-center flex-wrap">
-            {editando ? (
-              <>
+            {esDueno ? (
+              editando ? (
+                <>
+                  <button
+                    onClick={guardarCambiosDirectos}
+                    disabled={guardandoCambios}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 shadow-2xs"
+                  >
+                    {guardandoCambios ? 'Guardando...' : '💾 Guardar Cambios'}
+                  </button>
+                  <button
+                    onClick={() => setEditando(false)}
+                    className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </>
+              ) : (
                 <button
-                  onClick={guardarCambiosDirectos}
-                  disabled={guardandoCambios}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 shadow-2xs"
+                  onClick={() => setEditando(true)}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs"
                 >
-                  {guardandoCambios ? 'Guardando...' : '💾 Guardar Cambios'}
+                  Editar Secciones
                 </button>
-                <button
-                  onClick={() => setEditando(false)}
-                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-              </>
+              )
             ) : (
               <button
-                onClick={() => setEditando(true)}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-2xs"
+                onClick={handleClonarDesdeVista}
+                disabled={clonando}
+                style={{ backgroundColor: '#f6c358', color: '#262161' }}
+                className="px-4 py-2 font-black text-xs rounded-xl shadow-xs hover:opacity-95 transition cursor-pointer disabled:opacity-50"
               >
-                Editar Secciones
+                {clonando ? 'Clonando...' : 'Clonar planificación a mi cuenta'}
               </button>
             )}
 
@@ -541,7 +628,7 @@ export default function VerPlanificacionPage() {
                 <tr style={{ minHeight: '30pt' }}>
                   <td className="border border-black p-1.5 font-bold">Título:</td>
                   <td colSpan={4} className="border border-black p-1.5 font-bold">
-                    {editando ? (
+                    {editando && esDueno ? (
                       <input 
                         type="text" 
                         value={tituloSia} 
@@ -557,7 +644,7 @@ export default function VerPlanificacionPage() {
                 <tr style={{ minHeight: '30pt' }}>
                   <td className="border border-black p-1.5 font-bold">Descripción:</td>
                   <td colSpan={4} className="border border-black p-1.5">
-                    {editando ? (
+                    {editando && esDueno ? (
                       <textarea 
                         rows={3} 
                         value={descripcionSia} 
@@ -581,7 +668,7 @@ export default function VerPlanificacionPage() {
                     Ámbitos de desarrollo y aprendizaje:
                   </td>
                   <td colSpan={4} className="border border-black p-1.5">
-                    {editando ? (
+                    {editando && esDueno ? (
                       <textarea 
                         rows={2} 
                         value={asignaturasConexion} 
@@ -596,7 +683,7 @@ export default function VerPlanificacionPage() {
               </tbody>
             </table>
 
-            {/* TABLA 2: MATRIZ CURRICULAR DE 8 COLUMNAS (COMPETENCIAS, INDICADORES, SABERES, DUA, RECURSOS Y EVALUACIÓN) */}
+            {/* TABLA 2: MATRIZ CURRICULAR DE 8 COLUMNAS */}
             <table className="w-full border-collapse border border-black mb-4 table-fixed text-[9pt]">
               <colgroup>
                 <col style={{ width: '13.9%' }} />
@@ -670,7 +757,7 @@ export default function VerPlanificacionPage() {
                         <span className="font-bold text-center block mb-2 underline">
                           SEMANA {sem.numero}
                         </span>
-                        {editando ? (
+                        {editando && esDueno ? (
                           <div className="space-y-1.5 text-xs">
                             <textarea rows={2} value={sem.inicio} onChange={e => { const n = [...semanas]; n[sIdx].inicio = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Inicio" />
                             <textarea rows={3} value={sem.desarrollo} onChange={e => { const n = [...semanas]; n[sIdx].desarrollo = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Desarrollo" />
@@ -686,7 +773,7 @@ export default function VerPlanificacionPage() {
                       </td>
 
                       <td className="border border-black p-1.5 text-[8pt]">
-                        {editando ? (
+                        {editando && esDueno ? (
                           <textarea rows={3} value={sem.recursos} onChange={e => { const n = [...semanas]; n[sIdx].recursos = e.target.value; setSemanas(n); }} className="w-full p-1 border" />
                         ) : (
                           sem.recursos || 'Materiales del aula'
@@ -694,7 +781,7 @@ export default function VerPlanificacionPage() {
                       </td>
 
                       <td className="border border-black p-1.5 text-[8pt]">
-                        {editando ? (
+                        {editando && esDueno ? (
                           <div className="space-y-1">
                             <input type="text" value={sem.tecnica} onChange={e => { const n = [...semanas]; n[sIdx].tecnica = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Técnica" />
                             <input type="text" value={sem.instrumento} onChange={e => { const n = [...semanas]; n[sIdx].instrumento = e.target.value; setSemanas(n); }} className="w-full p-1 border" placeholder="Instrumento" />

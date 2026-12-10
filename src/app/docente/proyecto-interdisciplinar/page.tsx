@@ -28,7 +28,6 @@ function compararCodigosCurriculares(a: string, b: string): number {
   const strA = limpiar(a)
   const strB = limpiar(b)
 
-  // Extrae el código inicial (ej. "CE.CN.4.2.", "I.M.4.1.2.", "LL.4.1.d.1.")
   const regexCodigo = /^([A-Za-z]+(?:\.[A-Za-z0-9]+)+)/
   const matchA = strA.match(regexCodigo)
   const matchB = strB.match(regexCodigo)
@@ -48,18 +47,15 @@ function compararCodigosCurriculares(a: string, b: string): number {
       const numA = Number(pA)
       const numB = Number(pB)
 
-      // Si ambos segmentos son números (ej. 1, 2, 3, 10), comparar matemáticamente
       if (!isNaN(numA) && !isNaN(numB)) {
         if (numA !== numB) return numA - numB
       } else {
-        // Si son letras (ej. CE, CN, d, p, a), comparar alfabéticamente
         const cmp = pA.toUpperCase().localeCompare(pB.toUpperCase(), 'es')
         if (cmp !== 0) return cmp
       }
     }
   }
 
-  // Respaldo por si algún ítem no empieza con código estándar
   return strA.localeCompare(strB, 'es', { numeric: true, sensitivity: 'base' })
 }
 
@@ -136,6 +132,9 @@ export default function NuevoProyectoInterdisciplinarPage() {
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
   const [mounted, setMounted] = useState(false)
 
+  // Paso guiado activo (1, 2 o 3)
+  const [pasoActual, setPasoActual] = useState<1 | 2 | 3>(1)
+
   // Control de cupo diario
   const [proyectosHoy, setProyectosHoy] = useState(0)
   const LIMITE_DIARIO = 10
@@ -150,6 +149,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
   // Datos Institucionales y Docente
   const [docenteId, setDocenteId] = useState('')
+  const [autorNombre, setAutorNombre] = useState('')
   const [institucionId, setInstitucionId] = useState('')
   const [nombreInstitucion, setNombreInstitucion] = useState('')
   const [periodosDisponibles, setPeriodosDisponibles] = useState<string[]>([])
@@ -197,6 +197,9 @@ export default function NuevoProyectoInterdisciplinarPage() {
   const [declarativosSeleccionadosMap, setDeclarativosSeleccionadosMap] = useState<{ [compKey: string]: string[] }>({})
   const [procedimentalesSeleccionadosMap, setProcedimentalesSeleccionadosMap] = useState<{ [compKey: string]: string[] }>({})
   const [actitudinalesSeleccionadosMap, setActitudinalesSeleccionadosMap] = useState<{ [compKey: string]: string[] }>({})
+
+  // 5. Compartir en el Banco Colaborativo de Educamet
+  const [compartirComunidad, setCompartirComunidad] = useState<boolean>(true)
 
   useEffect(() => {
     setMounted(true)
@@ -268,6 +271,8 @@ export default function NuevoProyectoInterdisciplinarPage() {
         .maybeSingle()
 
       if (doc) {
+        const nombreCompleto = `${doc.nombres || ''} ${doc.apellidos || ''}`.trim()
+        setAutorNombre(nombreCompleto || 'Docente Educamet')
         setInstitucionId(doc.institucion_id || '')
         setNombreInstitucion(doc.instituciones?.nombre_institucion || 'Unidad Educativa')
 
@@ -391,7 +396,6 @@ export default function NuevoProyectoInterdisciplinarPage() {
           })
         })
 
-        // Ordenar internamente los indicadores y saberes de cada competencia, y luego las competencias entre sí
         const catalogo = Array.from(mapaAgrupado.values())
           .map(item => ({
             ...item,
@@ -408,7 +412,6 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
         setCatalogoCompetencias(catalogo)
 
-        // Abrir la primera materia por defecto si existe
         if (catalogo.length > 0) {
           setMateriaAbierta(catalogo[0].asignatura)
         }
@@ -423,7 +426,6 @@ export default function NuevoProyectoInterdisciplinarPage() {
     }
   }
 
-  // Agrupación por asignaturas manteniendo el orden secuencial de las competencias
   const agrupadoPorMaterias = useMemo(() => {
     const agrupado: { [asig: string]: MatrizCurricularItem[] } = {}
     catalogoCompetencias.forEach(item => {
@@ -440,7 +442,6 @@ export default function NuevoProyectoInterdisciplinarPage() {
     return agrupado
   }, [catalogoCompetencias])
 
-  // Filtrado de materias con el buscador
   const materiasFiltradas = useMemo(() => {
     const q = busquedaMateria.toLowerCase().trim()
     return Object.keys(agrupadoPorMaterias).filter(asig => {
@@ -510,8 +511,16 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
   const competenciasElegidas = catalogoCompetencias.filter(c => seleccionadasIds.includes(c.id))
   const materiasInvolucradas = Array.from(new Set(competenciasElegidas.map(c => c.asignatura)))
+  const totalSaberesArticulados = useMemo(() => {
+    return competenciasElegidas.reduce((acc, c) => {
+      const ind = (indicadoresSeleccionadosMap[c.id] || c.indicadores_disponibles).length
+      const dec = (declarativosSeleccionadosMap[c.id] || c.declarativos_disponibles).length
+      const proc = (procedimentalesSeleccionadosMap[c.id] || c.procedimentales_disponibles).length
+      const act = (actitudinalesSeleccionadosMap[c.id] || c.actitudinales_disponibles).length
+      return acc + ind + dec + proc + act
+    }, 0)
+  }, [competenciasElegidas, indicadoresSeleccionadosMap, declarativosSeleccionadosMap, procedimentalesSeleccionadosMap, actitudinalesSeleccionadosMap])
 
-  // Función para obtener la insignia/sigla oficial por materia
   const getBadgeMateria = (nombre: string) => {
     const norm = nombre.toUpperCase()
     if (norm.includes('LENGUA')) return 'LL'
@@ -578,6 +587,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
     e.preventDefault()
 
     if (seleccionadasIds.length < 2 || materiasInvolucradas.length < 2) {
+      setPasoActual(2)
       setMensaje({
         tipo: 'error',
         texto: 'Un proyecto interdisciplinar requiere evaluar al menos 2 competencias provenientes de diferentes materias.'
@@ -616,6 +626,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
       const payload = {
         docente_id: docenteId,
+        autor_nombre: autorNombre,
         institucion_id: institucionId,
         anio_lectivo: anioLectivoVigente,
         subnivel,
@@ -630,6 +641,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
         materias_participantes: materiasInvolucradas,
         competencias_a_evaluar: competenciasElegidas,
         desglose_curricular_interdisciplinar: matrizDesglosada,
+        compartir_comunidad: compartirComunidad,
         tipo: 'cnc_proyecto'
       }
 
@@ -641,6 +653,16 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Error al generar el proyecto con IA')
+
+      if (data.id) {
+        await supabase
+          .from('planificaciones_microcurriculares')
+          .update({
+            compartir_comunidad: compartirComunidad,
+            autor_nombre: autorNombre,
+          })
+          .eq('id', data.id)
+      }
 
       setProyectosHoy(prev => prev + 1)
       setProyectoListo(true)
@@ -669,14 +691,49 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
   const cuposRestantes = Math.max(0, LIMITE_DIARIO - proyectosHoy)
   const cupoAgotado = cuposRestantes === 0
+  const cumpleMinimoInterdisciplinar = seleccionadasIds.length >= 2 && materiasInvolucradas.length >= 2
+  const puedeGenerar = !generando && !cupoAgotado && cumpleMinimoInterdisciplinar
+
+  const irASiguientePaso = () => {
+    setMensaje(null)
+    if (pasoActual === 1) {
+      if (!titulo.trim()) {
+        alert('Ingresa al menos el nombre del proyecto interdisciplinar antes de continuar.')
+        return
+      }
+      setPasoActual(2)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else if (pasoActual === 2) {
+      setPasoActual(3)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const pasosGuia = [
+    {
+      num: 1 as const,
+      titulo: 'Paso 1: Contexto y estructura',
+      detalle: `${grado} • ${numeroSemanas} sem.`,
+    },
+    {
+      num: 2 as const,
+      titulo: 'Paso 2: Materias y saberes',
+      detalle: `${materiasInvolucradas.length} mat. • ${seleccionadasIds.length} comp.`,
+    },
+    {
+      num: 3 as const,
+      titulo: 'Paso 3: Validar y generar',
+      detalle: cumpleMinimoInterdisciplinar ? 'Listo para generar' : 'Mín. 2 materias y 2 comp.',
+    },
+  ]
 
   return (
-    <div className="space-y-6 pb-16 font-sans selection:bg-[#4b4c99] selection:text-white max-w-6xl mx-auto">
+    <div className="space-y-4 sm:space-y-6 pb-24 sm:pb-16 font-sans selection:bg-[#4b4c99] selection:text-white max-w-6xl mx-auto px-0.5 sm:px-0">
       
       {/* MODAL FLOTANTE DE GENERACIÓN */}
       {generando && mounted && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 transition-all duration-300">
-          <div className="bg-white rounded-3xl max-w-md w-full p-8 shadow-2xl border border-slate-200 text-center space-y-6 animate-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 text-center space-y-6 animate-in zoom-in-95 duration-200">
             <div className="relative mx-auto w-20 h-20 flex items-center justify-center">
               {!proyectoListo ? (
                 <>
@@ -727,57 +784,93 @@ export default function NuevoProyectoInterdisciplinarPage() {
         document.body
       )}
 
-      {/* CABECERA PRINCIPAL */}
-      <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-            <button
-              onClick={() => router.push('/docente/planificador')}
-              className="text-xs font-bold text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-              </svg>
-              Volver al Menú
-            </button>
-            <span 
-              style={{ color: '#4b4c99', backgroundColor: 'rgba(75, 76, 153, 0.08)', borderColor: 'rgba(75, 76, 153, 0.2)' }}
-              className="font-bold text-[10px] px-3 py-0.5 rounded-xl uppercase tracking-wider border shadow-2xs"
-            >
-              Evaluación de Competencias • CNC
-            </span>
+      {/* CABECERA PRINCIPAL + BARRA DE 3 PASOS GUIADOS */}
+      <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+          <div>
+            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+              <button
+                onClick={() => router.push('/docente/planificador')}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                </svg>
+                Volver al Menú
+              </button>
+              <span 
+                style={{ color: '#4b4c99', backgroundColor: 'rgba(75, 76, 153, 0.08)', borderColor: 'rgba(75, 76, 153, 0.2)' }}
+                className="font-bold text-[10px] px-3 py-0.5 rounded-xl uppercase tracking-wider border shadow-2xs"
+              >
+                Evaluación de Competencias • CNC
+              </span>
+            </div>
+            <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight">
+              Nuevo Proyecto Interdisciplinar (Evaluación Sumativa)
+            </h1>
+            <p className="text-xs text-slate-500 font-semibold mt-0.5">
+              {nombreInstitucion} • Módulo articulador para <strong className="text-slate-700">{grado}</strong>.
+            </p>
           </div>
-          <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
-            Nuevo Proyecto Interdisciplinar (Evaluación Sumativa)
-          </h1>
-          <p className="text-xs text-slate-500 font-semibold mt-0.5">
-            {nombreInstitucion} • Módulo articulador para <strong className="text-slate-700">{grado}</strong>.
-          </p>
+
+          <div className="flex items-center gap-2.5 flex-wrap self-stretch md:self-auto justify-between md:justify-end">
+            <div className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 shadow-2xs ${
+              cupoAgotado 
+                ? 'bg-rose-50 text-rose-800 border-rose-200' 
+                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            }`}>
+              <span className="w-2 h-2 rounded-full bg-current"></span>
+              <span>{cupoAgotado ? `Límite diario alcanzado (${LIMITE_DIARIO}/${LIMITE_DIARIO})` : `${cuposRestantes} de ${LIMITE_DIARIO} disponibles hoy`}</span>
+            </div>
+
+            <div className="bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-300 flex items-center gap-2 shadow-2xs">
+              <span className="text-[10px] font-bold text-slate-500 uppercase">Periodo:</span>
+              <select
+                value={anioLectivoVigente}
+                onChange={(e) => setAnioLectivoVigente(e.target.value)}
+                style={{ color: '#4b4c99' }}
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer"
+              >
+                {periodosDisponibles.map((p) => (
+                  <option key={p} value={p} className="text-slate-900 font-bold bg-white">{p}</option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap self-stretch md:self-auto justify-between md:justify-end">
-          <div className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 shadow-2xs ${
-            cupoAgotado 
-              ? 'bg-rose-50 text-rose-800 border-rose-200' 
-              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-          }`}>
-            <span className="w-2 h-2 rounded-full bg-current"></span>
-            <span>{cupoAgotado ? `Límite diario alcanzado (${LIMITE_DIARIO}/${LIMITE_DIARIO})` : `${cuposRestantes} de ${LIMITE_DIARIO} disponibles hoy`}</span>
-          </div>
-
-          <div className="bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-300 flex items-center gap-2 shadow-2xs">
-            <span className="text-[10px] font-bold text-slate-500 uppercase">Periodo:</span>
-            <select
-              value={anioLectivoVigente}
-              onChange={(e) => setAnioLectivoVigente(e.target.value)}
-              style={{ color: '#4b4c99' }}
-              className="bg-transparent text-xs font-bold outline-none cursor-pointer"
-            >
-              {periodosDisponibles.map((p) => (
-                <option key={p} value={p} className="text-slate-900 font-bold bg-white">{p}</option>
-              ))}
-            </select>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100">
+          {pasosGuia.map((p) => {
+            const activo = pasoActual === p.num
+            return (
+              <button
+                key={p.num}
+                type="button"
+                onClick={() => setPasoActual(p.num)}
+                className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                  activo
+                    ? 'bg-indigo-50/80 border-[#4b4c99] text-slate-950'
+                    : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                <div>
+                  <p className={`text-xs font-black ${activo ? 'text-[#4b4c99]' : 'text-slate-900'}`}>
+                    {p.titulo}
+                  </p>
+                  <p className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                    {p.detalle}
+                  </p>
+                </div>
+                <span
+                  className={`w-6 h-6 rounded-full text-xs font-black flex items-center justify-center shrink-0 ${
+                    activo ? 'bg-[#4b4c99] text-white' : 'bg-white text-slate-700 border border-slate-300'
+                  }`}
+                >
+                  {p.num}
+                </span>
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -789,504 +882,752 @@ export default function NuevoProyectoInterdisciplinarPage() {
         </div>
       )}
 
-      <form onSubmit={handleGenerarProyecto} className="space-y-6">
+      <form onSubmit={handleGenerarProyecto} className="space-y-4 sm:space-y-6">
 
-        {/* 1. SECCIÓN CONTEXTO OFICIAL */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 text-[#4b4c99] flex items-center justify-center">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 14l9-5-9-5-9 5 9 5z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" />
-              </svg>
-            </div>
-            <h2 className="text-xs font-bold uppercase text-slate-900 tracking-wide">Contexto del Proyecto</h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">Subnivel Educativo</label>
-              <select
-                value={subnivel}
-                onChange={(e) => setSubnivel(e.target.value)}
-                className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
-              >
-                {subnivelesOficiales.map(s => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">Año / Grado de Educación</label>
-              <select
-                value={grado}
-                onChange={(e) => setGrado(e.target.value)}
-                className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
-              >
-                {(gradosPorSubnivel[subnivel] || []).map(g => (
-                  <option key={g} value={g}>{g}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs pt-1">
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">Trimestre</label>
-              <select
-                value={trimestre}
-                onChange={(e) => setTrimestre(e.target.value)}
-                className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
-              >
-                <option value="1">Primer Trimestre</option>
-                <option value="2">Segundo Trimestre</option>
-                <option value="3">Tercer Trimestre</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">Duración (Semanas)</label>
-              <input
-                type="number"
-                min="1"
-                max="6"
-                value={numeroSemanas}
-                onChange={(e) => setNumeroSemanas(Number(e.target.value))}
-                className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">Paralelo</label>
-              <input
-                type="text"
-                placeholder="Ej. A"
-                maxLength={10}
-                value={paralelo}
-                onChange={(e) => setParalelo(e.target.value.toUpperCase())}
-                className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 2. SECCIÓN ESTRUCTURA DEL PROYECTO */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
-          <div className="flex justify-between items-center border-b border-slate-100 pb-3 flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-teal-50 text-[#45b3a5] flex items-center justify-center">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
-                </svg>
-              </div>
-              <h2 className="text-xs font-bold uppercase text-slate-900 tracking-wide">Estructura del Proyecto</h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleRellenarEstructuraConIA}
-              disabled={rellenandoIa}
-              style={{ backgroundColor: '#45b3a5', color: '#0f2925' }}
-              className="px-4 py-2 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-              <span>{rellenandoIa ? 'Completando con IA...' : 'Completar Estructura con IA'}</span>
-            </button>
-          </div>
-
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">Nombre del Proyecto Interdisciplinar</label>
-              <input
-                type="text"
-                required
-                placeholder="Ej. Guardianes del ecosistema: ciencia, cálculo y arte para la sostenibilidad"
-                value={titulo}
-                onChange={(e) => setTitulo(e.target.value)}
-                className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-bold uppercase mb-1.5">
-                Situación de Aprendizaje / Problemática
-              </label>
-              <textarea
-                rows={3}
-                placeholder="Contexto o problema real que enfrentarán los estudiantes. La IA lo articulará con las competencias seleccionadas."
-                value={situacionAprendizaje}
-                onChange={(e) => setSituacionAprendizaje(e.target.value)}
-                className="w-full p-3 border border-slate-300 rounded-xl font-medium text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs resize-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-slate-700 font-bold uppercase mb-1.5">Desafío / Pregunta Guía</label>
-                <textarea
-                  rows={2}
-                  placeholder="Ej. ¿Cómo podemos diseñar un prototipo sostenible para reducir el desperdicio de agua en la comunidad?"
-                  value={desafio}
-                  onChange={(e) => setDesafio(e.target.value)}
-                  className="w-full p-3 border border-slate-300 rounded-xl font-medium text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs resize-none"
-                />
+        {/* =====================================================================
+            PASO 1: CONTEXTO Y ESTRUCTURA DEL PROYECTO
+            ===================================================================== */}
+        {pasoActual === 1 && (
+          <div className="space-y-4 sm:space-y-6">
+            <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#4b4c99] text-white text-[10px] font-black uppercase tracking-wider">
+                    Paso 1
+                  </span>
+                  <h2 className="text-xs sm:text-sm font-black uppercase text-slate-900 tracking-wide">
+                    Contexto del Proyecto
+                  </h2>
+                </div>
+                <span className="text-[11px] font-bold text-[#4b4c99] bg-indigo-50 px-2.5 py-1 rounded-lg">
+                  {grado} "{paralelo || 'A'}" • {numeroSemanas} {numeroSemanas === 1 ? 'semana' : 'semanas'}
+                </span>
               </div>
 
-              <div>
-                <label className="block text-slate-700 font-bold uppercase mb-1.5">Producto Final Integrador</label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">Subnivel Educativo</label>
+                  <select
+                    value={subnivel}
+                    onChange={(e) => setSubnivel(e.target.value)}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
+                  >
+                    {subnivelesOficiales.map(s => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">Año / Grado de Educación</label>
+                  <select
+                    value={grado}
+                    onChange={(e) => setGrado(e.target.value)}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
+                  >
+                    {(gradosPorSubnivel[subnivel] || []).map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs pt-1">
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">Trimestre</label>
+                  <select
+                    value={trimestre}
+                    onChange={(e) => setTrimestre(e.target.value)}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs cursor-pointer"
+                  >
+                    <option value="1">Primer Trimestre</option>
+                    <option value="2">Segundo Trimestre</option>
+                    <option value="3">Tercer Trimestre</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">Duración (Semanas)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="6"
+                    value={numeroSemanas}
+                    onChange={(e) => setNumeroSemanas(Number(e.target.value))}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">Paralelo</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. A"
+                    maxLength={10}
+                    value={paralelo}
+                    onChange={(e) => setParalelo(e.target.value.toUpperCase())}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+              <div className="flex justify-between items-center border-b border-slate-100 pb-3 flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-teal-50 text-[#45b3a5] flex items-center justify-center">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
+                    </svg>
+                  </div>
+                  <h2 className="text-xs font-bold uppercase text-slate-900 tracking-wide">Estructura del Proyecto</h2>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleRellenarEstructuraConIA}
+                  disabled={rellenandoIa}
+                  style={{ backgroundColor: '#45b3a5', color: '#0f2925' }}
+                  className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer flex items-center justify-center gap-1.5 hover:opacity-95 disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                  <span>{rellenandoIa ? 'Completando con IA...' : 'Completar Estructura con IA'}</span>
+                </button>
+              </div>
+
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-slate-700 font-bold uppercase mb-1.5">Nombre del Proyecto Interdisciplinar</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ej. Guardianes del ecosistema: ciencia, cálculo y arte..."
+                      value={titulo}
+                      onChange={(e) => setTitulo(e.target.value)}
+                      className="w-full p-3 border border-slate-300 rounded-xl font-bold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-700 font-bold uppercase mb-1.5">Producto Final Integrador</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. Stand interactivo, Maqueta funcional, Revista científica…"
+                      value={producto}
+                      onChange={(e) => setProducto(e.target.value)}
+                      className="w-full p-3 border border-slate-300 rounded-xl font-semibold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">
+                    Situación de Aprendizaje / Problemática
+                  </label>
+                  <textarea
+                    rows={3}
+                    placeholder="Contexto o problema real que enfrentarán los estudiantes. La IA lo articulará con las competencias seleccionadas."
+                    value={situacionAprendizaje}
+                    onChange={(e) => setSituacionAprendizaje(e.target.value)}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-medium text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase mb-1.5">Desafío / Pregunta Guía</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Ej. ¿Cómo podemos diseñar un prototipo sostenible para reducir el desperdicio de agua en la comunidad?"
+                    value={desafio}
+                    onChange={(e) => setDesafio(e.target.value)}
+                    className="w-full p-3 border border-slate-300 rounded-xl font-medium text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs resize-none"
+                  />
+                </div>
+              </div>
+
+              {/* Botón Siguiente del Paso 1 */}
+              <div className="hidden sm:flex justify-between items-center pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => router.push('/docente/planificador')}
+                  className="px-6 py-3 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-2xl border-2 border-slate-300 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={irASiguientePaso}
+                  style={{ backgroundColor: '#4b4c99' }}
+                  className="px-8 py-3.5 text-white font-black text-xs rounded-2xl shadow-md hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer"
+                >
+                  Siguiente →
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =====================================================================
+            PASO 2: MATERIAS Y DESGLOSE 1 A 1 DE COMPETENCIAS / INDICADORES / SABERES
+            ===================================================================== */}
+        {pasoActual === 2 && (
+          <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
+            
+            <div className="p-5 sm:p-6 pb-4 border-b border-slate-100 flex justify-between items-center flex-wrap gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="px-2.5 py-1 rounded-lg bg-[#45b3a5] text-white text-[10px] font-black uppercase tracking-wider">
+                  Paso 2
+                </span>
+                <h2 className="font-bold text-sm text-slate-900 tracking-tight">Materias del proyecto</h2>
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                {materiasInvolucradas.length} materias · {seleccionadasIds.length} competencias · {totalSaberesArticulados} ítems
+              </span>
+            </div>
+
+            <div className="p-5 sm:p-6 pt-4 space-y-4">
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/90 border border-amber-300/80 text-xs text-slate-800 leading-relaxed">
+                <strong className="font-black text-amber-950">¿Cómo funciona la selección?</strong>{' '}
+                Abre una materia y elige sus competencias (mínimo 2 competencias de distintas materias). Si no desmarcas ítems abajo, entran todos los indicadores y saberes de cada competencia elegida.
+              </div>
+
+              {/* Buscador de materias */}
+              <div className="relative">
+                <span className="absolute left-3.5 top-3 text-slate-400">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </span>
                 <input
                   type="text"
-                  placeholder="Ej. Stand interactivo, Maqueta funcional, Revista científica, Podcast, Informe experimental…"
-                  value={producto}
-                  onChange={(e) => setProducto(e.target.value)}
-                  className="w-full p-3 border border-slate-300 rounded-xl font-semibold text-slate-900 bg-white outline-none focus:border-[#4b4c99] shadow-2xs"
+                  placeholder="Buscar materia..."
+                  value={busquedaMateria}
+                  onChange={(e) => setBusquedaMateria(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-2xl border border-slate-200 text-xs font-normal text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition shadow-2xs"
                 />
               </div>
-            </div>
-          </div>
-        </div>
 
-        {/* =========================================================================
-            3. MATERIAS DEL PROYECTO (ORDENADAS SECUENCIALMENTE)
-            ========================================================================= */}
-        <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
-          
-          {/* Cabecera */}
-          <div className="p-6 pb-4 border-b border-slate-100 flex justify-between items-center flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-indigo-600">
-                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              </span>
-              <h2 className="font-bold text-sm text-slate-900 tracking-tight">Materias del proyecto</h2>
-            </div>
-            <span className="text-xs font-semibold text-slate-500">
-              {materiasInvolucradas.length} materias · {seleccionadasIds.length} competencias
-            </span>
-          </div>
+              {/* Listado de Acordeones por Materia */}
+              {cargandoCompetencias ? (
+                <div className="text-center py-10 space-y-2">
+                  <div className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent mx-auto"></div>
+                  <p className="text-xs text-slate-500 font-semibold">Cargando materias para {grado}...</p>
+                </div>
+              ) : materiasFiltradas.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-2xl">
+                  <p className="text-xs font-bold text-slate-700">No se encontraron materias con el filtro especificado.</p>
+                </div>
+              ) : (
+                <div className="space-y-2.5 pt-1">
+                  {materiasFiltradas.map((asigNombre) => {
+                    const competenciasDeMateria = agrupadoPorMaterias[asigNombre] || []
+                    const compsSeleccionadasEnEstaMateria = competenciasDeMateria.filter(c => seleccionadasIds.includes(c.id))
+                    const estaAbierta = materiaAbierta === asigNombre
+                    const badgeSigla = getBadgeMateria(asigNombre)
 
-          <div className="p-6 pt-4 space-y-4">
-            <p className="text-xs text-slate-600 leading-relaxed font-normal">
-              Abre una materia y elige sus competencias. Debajo aparecen solo los indicadores y saberes de esa materia en orden secuencial. Si no marcas ninguno, entran todos los de las competencias elegidas. Luego abre la siguiente materia.
-            </p>
-
-            {/* Buscador de materias */}
-            <div className="relative">
-              <span className="absolute left-3.5 top-3 text-slate-400">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-              </span>
-              <input
-                type="text"
-                placeholder="Buscar materia..."
-                value={busquedaMateria}
-                onChange={(e) => setBusquedaMateria(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-2xl border border-slate-200 text-xs font-normal text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition shadow-2xs"
-              />
-            </div>
-
-            {/* Listado de Acordeones por Materia */}
-            {cargandoCompetencias ? (
-              <div className="text-center py-10 space-y-2">
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent mx-auto"></div>
-                <p className="text-xs text-slate-500 font-semibold">Cargando materias para {grado}...</p>
-              </div>
-            ) : materiasFiltradas.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-2xl">
-                <p className="text-xs font-bold text-slate-700">No se encontraron materias con el filtro especificado.</p>
-              </div>
-            ) : (
-              <div className="space-y-2.5 pt-1">
-                {materiasFiltradas.map((asigNombre) => {
-                  const competenciasDeMateria = agrupadoPorMaterias[asigNombre] || []
-                  const compsSeleccionadasEnEstaMateria = competenciasDeMateria.filter(c => seleccionadasIds.includes(c.id))
-                  const estaAbierta = materiaAbierta === asigNombre
-                  const badgeSigla = getBadgeMateria(asigNombre)
-
-                  return (
-                    <div 
-                      key={asigNombre} 
-                      className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
-                        estaAbierta 
-                          ? 'border-indigo-400/80 bg-white shadow-xs' 
-                          : 'border-slate-200/90 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      {/* Barra Fila de la Materia */}
-                      <button
-                        type="button"
-                        onClick={() => setMateriaAbierta(estaAbierta ? null : asigNombre)}
-                        className="w-full p-3.5 sm:px-5 flex items-center justify-between gap-3 text-left cursor-pointer transition select-none"
+                    return (
+                      <div 
+                        key={asigNombre} 
+                        className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                          estaAbierta 
+                            ? 'border-indigo-400/80 bg-white shadow-xs' 
+                            : 'border-slate-200/90 bg-white hover:border-slate-300'
+                        }`}
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="w-8 h-8 rounded-xl bg-blue-600 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0 shadow-2xs">
-                            {badgeSigla}
-                          </span>
-                          <span className="font-bold text-xs sm:text-sm text-slate-800">
-                            {asigNombre}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2 text-slate-500 font-medium text-xs">
-                          <span>
-                            {compsSeleccionadasEnEstaMateria.length} {compsSeleccionadasEnEstaMateria.length === 1 ? 'competencia' : 'competencias'}
-                          </span>
-                          <svg 
-                            className={`w-4 h-4 transition-transform duration-200 ${estaAbierta ? 'rotate-180 text-indigo-600' : 'text-slate-400'}`} 
-                            fill="none" 
-                            stroke="currentColor" 
-                            viewBox="0 0 24 24"
-                          >
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
-                          </svg>
-                        </div>
-                      </button>
-
-                      {/* Contenido desplegado: Competencias e Indicadores/Saberes vinculados */}
-                      {estaAbierta && (
-                        <div className="p-5 pt-2 border-t border-slate-100 space-y-5 bg-slate-50/50">
-                          
-                          <div className="space-y-3">
-                            <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider block">
-                              Selecciona la(s) competencia(s) de {asigNombre}:
+                        <button
+                          type="button"
+                          onClick={() => setMateriaAbierta(estaAbierta ? null : asigNombre)}
+                          className="w-full p-3.5 sm:px-5 flex items-center justify-between gap-3 text-left cursor-pointer transition select-none"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="w-8 h-8 rounded-xl bg-blue-600 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0 shadow-2xs">
+                              {badgeSigla}
                             </span>
-
-                            {competenciasDeMateria.map(comp => {
-                              const seleccionada = seleccionadasIds.includes(comp.id)
-
-                              return (
-                                <div key={comp.id} className="space-y-3">
-                                  {/* Checkbox de la competencia */}
-                                  <label
-                                    className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all cursor-pointer select-none ${
-                                      seleccionada 
-                                        ? 'bg-white border-indigo-500 shadow-2xs ring-1 ring-indigo-500' 
-                                        : 'bg-white hover:bg-slate-100 border-slate-200'
-                                    }`}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={seleccionada}
-                                      onChange={() => toggleSeleccion(comp)}
-                                      className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
-                                    />
-                                    <div className="flex-1">
-                                      <p className="text-xs font-bold text-slate-900 leading-relaxed">
-                                        {comp.competencia}
-                                      </p>
-                                    </div>
-                                  </label>
-
-                                  {/* Si la competencia está seleccionada, se abren DE INMEDIATO sus 4 columnas 1 a 1 */}
-                                  {seleccionada && (
-                                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3 ml-2 sm:ml-4 animate-in fade-in duration-200">
-                                      <span className="text-[10px] font-black uppercase text-indigo-900 tracking-wider block">
-                                        Desglose 1 a 1 de Indicadores y Saberes:
-                                      </span>
-
-                                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                                        
-                                        {/* 1. INDICADORES */}
-                                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
-                                          <div>
-                                            <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
-                                              <span className="font-bold text-[10px] uppercase text-indigo-950">Indicadores</span>
-                                              <div className="flex items-center gap-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => toggleTodosColumna(comp.id, comp.indicadores_disponibles, indicadoresSeleccionadosMap[comp.id] || [], setIndicadoresSeleccionadosMap)}
-                                                  className="text-[9px] font-semibold text-indigo-600 hover:underline cursor-pointer"
-                                                >
-                                                  {(indicadoresSeleccionadosMap[comp.id] || []).length === comp.indicadores_disponibles.length ? 'Limpiar' : 'Todos'}
-                                                </button>
-                                                <span className="text-[9px] font-bold text-indigo-700 bg-indigo-100/70 px-1.5 py-0.5 rounded">
-                                                  {(indicadoresSeleccionadosMap[comp.id] || []).length}/{comp.indicadores_disponibles.length}
-                                                </span>
-                                              </div>
-                                            </div>
-                                            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                                              {comp.indicadores_disponibles.map((ind, iIdx) => {
-                                                const check = (indicadoresSeleccionadosMap[comp.id] || []).includes(ind)
-                                                return (
-                                                  <label key={iIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
-                                                    <input
-                                                      type="checkbox"
-                                                      checked={check}
-                                                      onChange={() => toggleItem(comp.id, ind, setIndicadoresSeleccionadosMap)}
-                                                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
-                                                    />
-                                                    <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{ind}</span>
-                                                  </label>
-                                                )
-                                              })}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        {/* 2. DECLARATIVOS */}
-                                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
-                                          <div>
-                                            <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
-                                              <span className="font-bold text-[10px] uppercase text-amber-950">Declarativos</span>
-                                              <div className="flex items-center gap-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => toggleTodosColumna(comp.id, comp.declarativos_disponibles, declarativosSeleccionadosMap[comp.id] || [], setDeclarativosSeleccionadosMap)}
-                                                  className="text-[9px] font-semibold text-amber-700 hover:underline cursor-pointer"
-                                                >
-                                                  {(declarativosSeleccionadosMap[comp.id] || []).length === comp.declarativos_disponibles.length ? 'Limpiar' : 'Todos'}
-                                                </button>
-                                                <span className="text-[9px] font-bold text-amber-800 bg-amber-100/70 px-1.5 py-0.5 rounded">
-                                                  {(declarativosSeleccionadosMap[comp.id] || []).length}/{comp.declarativos_disponibles.length}
-                                                </span>
-                                              </div>
-                                            </div>
-                                            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                                              {comp.declarativos_disponibles.map((dec, dIdx) => {
-                                                const check = (declarativosSeleccionadosMap[comp.id] || []).includes(dec)
-                                                return (
-                                                  <label key={dIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
-                                                    <input
-                                                      type="checkbox"
-                                                      checked={check}
-                                                      onChange={() => toggleItem(comp.id, dec, setDeclarativosSeleccionadosMap)}
-                                                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
-                                                    />
-                                                    <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{dec}</span>
-                                                  </label>
-                                                )
-                                              })}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        {/* 3. PROCEDIMENTALES */}
-                                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
-                                          <div>
-                                            <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
-                                              <span className="font-bold text-[10px] uppercase text-teal-950">Procedimentales</span>
-                                              <div className="flex items-center gap-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => toggleTodosColumna(comp.id, comp.procedimentales_disponibles, procedimentalesSeleccionadosMap[comp.id] || [], setProcedimentalesSeleccionadosMap)}
-                                                  className="text-[9px] font-semibold text-teal-700 hover:underline cursor-pointer"
-                                                >
-                                                  {(procedimentalesSeleccionadosMap[comp.id] || []).length === comp.procedimentales_disponibles.length ? 'Limpiar' : 'Todos'}
-                                                </button>
-                                                <span className="text-[9px] font-bold text-teal-800 bg-teal-100/70 px-1.5 py-0.5 rounded">
-                                                  {(procedimentalesSeleccionadosMap[comp.id] || []).length}/{comp.procedimentales_disponibles.length}
-                                                </span>
-                                              </div>
-                                            </div>
-                                            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                                              {comp.procedimentales_disponibles.map((proc, pIdx) => {
-                                                const check = (procedimentalesSeleccionadosMap[comp.id] || []).includes(proc)
-                                                return (
-                                                  <label key={pIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
-                                                    <input
-                                                      type="checkbox"
-                                                      checked={check}
-                                                      onChange={() => toggleItem(comp.id, proc, setProcedimentalesSeleccionadosMap)}
-                                                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500 shrink-0"
-                                                    />
-                                                    <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{proc}</span>
-                                                  </label>
-                                                )
-                                              })}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        {/* 4. ACTITUDINALES */}
-                                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
-                                          <div>
-                                            <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
-                                              <span className="font-bold text-[10px] uppercase text-rose-950">Actitudinales</span>
-                                              <div className="flex items-center gap-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => toggleTodosColumna(comp.id, comp.actitudinales_disponibles, actitudinalesSeleccionadosMap[comp.id] || [], setActitudinalesSeleccionadosMap)}
-                                                  className="text-[9px] font-semibold text-rose-700 hover:underline cursor-pointer"
-                                                >
-                                                  {(actitudinalesSeleccionadosMap[comp.id] || []).length === comp.actitudinales_disponibles.length ? 'Limpiar' : 'Todos'}
-                                                </button>
-                                                <span className="text-[9px] font-bold text-rose-800 bg-rose-100/70 px-1.5 py-0.5 rounded">
-                                                  {(actitudinalesSeleccionadosMap[comp.id] || []).length}/{comp.actitudinales_disponibles.length}
-                                                </span>
-                                              </div>
-                                            </div>
-                                            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                                              {comp.actitudinales_disponibles.map((act, aIdx) => {
-                                                const check = (actitudinalesSeleccionadosMap[comp.id] || []).includes(act)
-                                                return (
-                                                  <label key={aIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
-                                                    <input
-                                                      type="checkbox"
-                                                      checked={check}
-                                                      onChange={() => toggleItem(comp.id, act, setActitudinalesSeleccionadosMap)}
-                                                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 shrink-0"
-                                                    />
-                                                    <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{act}</span>
-                                                  </label>
-                                                )
-                                              })}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              )
-                            })}
+                            <span className="font-bold text-xs sm:text-sm text-slate-800">
+                              {asigNombre}
+                            </span>
                           </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+
+                          <div className="flex items-center gap-2 text-slate-500 font-medium text-xs">
+                            <span>
+                              {compsSeleccionadasEnEstaMateria.length} {compsSeleccionadasEnEstaMateria.length === 1 ? 'competencia' : 'competencias'}
+                            </span>
+                            <svg 
+                              className={`w-4 h-4 transition-transform duration-200 ${estaAbierta ? 'rotate-180 text-indigo-600' : 'text-slate-400'}`} 
+                              fill="none" 
+                              stroke="currentColor" 
+                              viewBox="0 0 24 24"
+                            >
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                          </div>
+                        </button>
+
+                        {estaAbierta && (
+                          <div className="p-4 sm:p-5 pt-2 border-t border-slate-100 space-y-5 bg-slate-50/50">
+                            
+                            <div className="space-y-3">
+                              <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider block">
+                                Selecciona la(s) competencia(s) de {asigNombre}:
+                              </span>
+
+                              {competenciasDeMateria.map(comp => {
+                                const seleccionada = seleccionadasIds.includes(comp.id)
+
+                                return (
+                                  <div key={comp.id} className="space-y-3">
+                                    <label
+                                      className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all cursor-pointer select-none ${
+                                        seleccionada 
+                                          ? 'bg-white border-indigo-500 shadow-2xs ring-1 ring-indigo-500' 
+                                          : 'bg-white hover:bg-slate-100 border-slate-200'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={seleccionada}
+                                        onChange={() => toggleSeleccion(comp)}
+                                        className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                                      />
+                                      <div className="flex-1">
+                                        <p className="text-xs font-bold text-slate-900 leading-relaxed">
+                                          {comp.competencia}
+                                        </p>
+                                      </div>
+                                    </label>
+
+                                    {seleccionada && (
+                                      <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3 ml-1 sm:ml-4 animate-in fade-in duration-200">
+                                        <span className="text-[10px] font-black uppercase text-indigo-900 tracking-wider block">
+                                          Desglose 1 a 1 de Indicadores y Saberes:
+                                        </span>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                                          
+                                          {/* 1. INDICADORES */}
+                                          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
+                                            <div>
+                                              <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
+                                                <span className="font-bold text-[10px] uppercase text-indigo-950">Indicadores</span>
+                                                <div className="flex items-center gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleTodosColumna(comp.id, comp.indicadores_disponibles, indicadoresSeleccionadosMap[comp.id] || [], setIndicadoresSeleccionadosMap)}
+                                                    className="text-[9px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                                                  >
+                                                    {(indicadoresSeleccionadosMap[comp.id] || []).length === comp.indicadores_disponibles.length ? 'Limpiar' : 'Todos'}
+                                                  </button>
+                                                  <span className="text-[9px] font-bold text-indigo-700 bg-indigo-100/70 px-1.5 py-0.5 rounded">
+                                                    {(indicadoresSeleccionadosMap[comp.id] || []).length}/{comp.indicadores_disponibles.length}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                                                {comp.indicadores_disponibles.map((ind, iIdx) => {
+                                                  const check = (indicadoresSeleccionadosMap[comp.id] || []).includes(ind)
+                                                  return (
+                                                    <label key={iIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={check}
+                                                        onChange={() => toggleItem(comp.id, ind, setIndicadoresSeleccionadosMap)}
+                                                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
+                                                      />
+                                                      <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{ind}</span>
+                                                    </label>
+                                                  )
+                                                })}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          {/* 2. DECLARATIVOS */}
+                                          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
+                                            <div>
+                                              <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
+                                                <span className="font-bold text-[10px] uppercase text-amber-950">Declarativos</span>
+                                                <div className="flex items-center gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleTodosColumna(comp.id, comp.declarativos_disponibles, declarativosSeleccionadosMap[comp.id] || [], setDeclarativosSeleccionadosMap)}
+                                                    className="text-[9px] font-semibold text-amber-700 hover:underline cursor-pointer"
+                                                  >
+                                                    {(declarativosSeleccionadosMap[comp.id] || []).length === comp.declarativos_disponibles.length ? 'Limpiar' : 'Todos'}
+                                                  </button>
+                                                  <span className="text-[9px] font-bold text-amber-800 bg-amber-100/70 px-1.5 py-0.5 rounded">
+                                                    {(declarativosSeleccionadosMap[comp.id] || []).length}/{comp.declarativos_disponibles.length}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                                                {comp.declarativos_disponibles.map((dec, dIdx) => {
+                                                  const check = (declarativosSeleccionadosMap[comp.id] || []).includes(dec)
+                                                  return (
+                                                    <label key={dIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={check}
+                                                        onChange={() => toggleItem(comp.id, dec, setDeclarativosSeleccionadosMap)}
+                                                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                                                      />
+                                                      <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{dec}</span>
+                                                    </label>
+                                                  )
+                                                })}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          {/* 3. PROCEDIMENTALES */}
+                                          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
+                                            <div>
+                                              <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
+                                                <span className="font-bold text-[10px] uppercase text-teal-950">Procedimentales</span>
+                                                <div className="flex items-center gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleTodosColumna(comp.id, comp.procedimentales_disponibles, procedimentalesSeleccionadosMap[comp.id] || [], setProcedimentalesSeleccionadosMap)}
+                                                    className="text-[9px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                                                  >
+                                                    {(procedimentalesSeleccionadosMap[comp.id] || []).length === comp.procedimentales_disponibles.length ? 'Limpiar' : 'Todos'}
+                                                  </button>
+                                                  <span className="text-[9px] font-bold text-teal-800 bg-teal-100/70 px-1.5 py-0.5 rounded">
+                                                    {(procedimentalesSeleccionadosMap[comp.id] || []).length}/{comp.procedimentales_disponibles.length}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                                                {comp.procedimentales_disponibles.map((proc, pIdx) => {
+                                                  const check = (procedimentalesSeleccionadosMap[comp.id] || []).includes(proc)
+                                                  return (
+                                                    <label key={pIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={check}
+                                                        onChange={() => toggleItem(comp.id, proc, setProcedimentalesSeleccionadosMap)}
+                                                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500 shrink-0"
+                                                      />
+                                                      <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{proc}</span>
+                                                    </label>
+                                                  )
+                                                })}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          {/* 4. ACTITUDINALES */}
+                                          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col justify-between">
+                                            <div>
+                                              <div className="flex justify-between items-center mb-2 pb-1.5 border-b border-slate-200">
+                                                <span className="font-bold text-[10px] uppercase text-rose-950">Actitudinales</span>
+                                                <div className="flex items-center gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleTodosColumna(comp.id, comp.actitudinales_disponibles, actitudinalesSeleccionadosMap[comp.id] || [], setActitudinalesSeleccionadosMap)}
+                                                    className="text-[9px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                                                  >
+                                                    {(actitudinalesSeleccionadosMap[comp.id] || []).length === comp.actitudinales_disponibles.length ? 'Limpiar' : 'Todos'}
+                                                  </button>
+                                                  <span className="text-[9px] font-bold text-rose-800 bg-rose-100/70 px-1.5 py-0.5 rounded">
+                                                    {(actitudinalesSeleccionadosMap[comp.id] || []).length}/{comp.actitudinales_disponibles.length}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                                                {comp.actitudinales_disponibles.map((act, aIdx) => {
+                                                  const check = (actitudinalesSeleccionadosMap[comp.id] || []).includes(act)
+                                                  return (
+                                                    <label key={aIdx} className="flex items-start gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer text-[11px] select-none">
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={check}
+                                                        onChange={() => toggleItem(comp.id, act, setActitudinalesSeleccionadosMap)}
+                                                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 shrink-0"
+                                                      />
+                                                      <span className={check ? 'font-semibold text-slate-900 leading-snug' : 'text-slate-600 leading-snug'}>{act}</span>
+                                                    </label>
+                                                  )
+                                                })}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Botones Anterior y Siguiente del Paso 2 */}
+              <div className="hidden sm:flex justify-between items-center pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasoActual(1)
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  }}
+                  className="px-6 py-3 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-2xl border-2 border-slate-300 transition cursor-pointer"
+                >
+                  ← Anterior
+                </button>
+                <button
+                  type="button"
+                  onClick={irASiguientePaso}
+                  style={{ backgroundColor: '#4b4c99' }}
+                  className="px-8 py-3.5 text-white font-black text-xs rounded-2xl shadow-md hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer"
+                >
+                  Siguiente →
+                </button>
               </div>
-            )}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* NOTA AL PIE OFICIAL */}
-        <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 text-[11px] text-slate-500 flex items-start gap-2.5 leading-relaxed font-normal">
-          <span className="text-slate-600 text-sm mt-0.5">ℹ</span>
-          <span>
-            Esta herramienta pedagógica genera propuestas de planificación basadas en los lineamientos técnicos y formatos socializados en la fase de pilotaje. Es responsabilidad del docente validar y ajustar el contenido conforme a las disposiciones específicas de su institución educativa y distrito.
-          </span>
-        </div>
+        {/* =====================================================================
+            PASO 3: VALIDAR SELECCIÓN, COMUNIDAD Y GENERAR PROYECTO
+            ===================================================================== */}
+        {pasoActual === 3 && (
+          <div className="space-y-4 sm:space-y-6">
+            <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#f6c358] text-[#262161] text-[10px] font-black uppercase tracking-wider">
+                    Paso 3
+                  </span>
+                  <h2 className="text-xs sm:text-sm font-black uppercase text-slate-900 tracking-wide">
+                    Validar selección y generar proyecto
+                  </h2>
+                </div>
+                <span className="text-[11px] font-bold text-[#4b4c99]">
+                  {materiasInvolucradas.length} materias • {seleccionadasIds.length} competencias
+                </span>
+              </div>
 
-        {/* BOTONES DE ACCIÓN */}
-        <div className="flex flex-col sm:flex-row justify-end items-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={() => router.push('/docente/planificador')}
-            className="w-full sm:w-auto px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={generando || cupoAgotado || seleccionadasIds.length < 2 || materiasInvolucradas.length < 2}
-            style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
-            className="w-full sm:w-auto px-6 py-3 rounded-xl text-white font-bold text-xs shadow-sm hover:opacity-95 transition disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2 disabled:cursor-not-allowed"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-            </svg>
-            <span>{generando ? 'Generando con Inteligencia Artificial...' : cupoAgotado ? 'Límite diario alcanzado' : 'Generar Proyecto Interdisciplinar'}</span>
-          </button>
-        </div>
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Proyecto</span>
+                  <span className="font-bold text-slate-900 line-clamp-2">
+                    {titulo.trim() || 'Sin título definido'}
+                  </span>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Articulación interdisciplinar</span>
+                  <span className={`font-black ${cumpleMinimoInterdisciplinar ? 'text-emerald-700' : 'text-rose-600'}`}>
+                    {cumpleMinimoInterdisciplinar
+                      ? `${materiasInvolucradas.length} materias y ${seleccionadasIds.length} competencias`
+                      : `Falta: ${materiasInvolucradas.length}/2 materias y ${seleccionadasIds.length}/2 competencias`}
+                  </span>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Saberes e indicadores</span>
+                  <span className="font-bold text-slate-900">
+                    {totalSaberesArticulados} ítems articulados
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* TARJETA UX DESTACADA: COMPARTIR EN EL BANCO COLABORATIVO EDUCAMET */}
+            <div
+              className={`p-4 sm:p-6 rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 shadow-xs ${
+                compartirComunidad
+                  ? 'border-[#45b3a5] bg-gradient-to-r from-[#4b4c99]/[0.05] via-white to-[#45b3a5]/[0.09]'
+                  : 'border-slate-200 bg-white'
+              }`}
+            >
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 transition-colors ${
+                      compartirComunidad
+                        ? 'bg-[#45b3a5] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                    </svg>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#f6c358] text-[#262161] font-black text-[10px] uppercase tracking-wider">
+                        Comunidad Educamet
+                      </span>
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900">
+                        ¿Quieres compartir este proyecto con más docentes del país?
+                      </h3>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {compartirComunidad ? (
+                        <>
+                          <strong className="text-[#1b6e64]">Activado:</strong> Tu proyecto aparecerá en el{' '}
+                          <strong>Banco Colaborativo</strong> para inspirar a otros colegas. Nadie podrá editar tu original y tus datos privados nunca se comparten.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-slate-700">Modo privado:</strong> Este proyecto se guardará únicamente en tu panel personal y no será visible para otros docentes.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Compartir proyecto con otros docentes"
+                  className="grid grid-cols-2 sm:flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/90 shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCompartirComunidad(true)}
+                    className={`px-3.5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      compartirComunidad
+                        ? 'bg-[#45b3a5] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white/70'
+                    }`}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.8" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span>Sí, compartir</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCompartirComunidad(false)}
+                    className={`px-3.5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      !compartirComunidad
+                        ? 'bg-slate-800 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white/70'
+                    }`}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                    <span>No, solo para mí</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* NOTA AL PIE OFICIAL */}
+            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 text-[11px] text-slate-500 flex items-start gap-2.5 leading-relaxed font-normal">
+              <span className="text-slate-600 text-sm mt-0.5">ℹ</span>
+              <span>
+                Esta herramienta pedagógica genera propuestas de planificación basadas en los lineamientos técnicos y formatos socializados en la fase de pilotaje. Es responsabilidad del docente validar y ajustar el contenido conforme a las disposiciones específicas de su institución educativa y distrito.
+              </span>
+            </div>
+
+            {/* BOTONES FINALES DEL PASO 3: ANTERIOR Y GENERAR PROYECTO */}
+            <div className="hidden sm:flex justify-between items-center pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPasoActual(2)
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                }}
+                className="px-6 py-3 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs border-2 border-slate-300 transition cursor-pointer"
+              >
+                ← Anterior
+              </button>
+              <button
+                type="submit"
+                disabled={!puedeGenerar}
+                style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
+                className="px-6 py-3 rounded-xl text-white font-bold text-xs shadow-sm hover:opacity-95 transition disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2 disabled:cursor-not-allowed"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                </svg>
+                <span>{generando ? 'Generando con Inteligencia Artificial...' : cupoAgotado ? 'Límite diario alcanzado' : 'Generar Proyecto Interdisciplinar'}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
       </form>
+
+      {/* BARRA FIJA INFERIOR PARA CELULAR */}
+      <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 flex items-center gap-2.5 shadow-lg">
+        {pasoActual === 1 ? (
+          <>
+            <button
+              type="button"
+              onClick={() => router.push('/docente/planificador')}
+              className="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={irASiguientePaso}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="flex-1 py-3 px-4 rounded-xl text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer text-center"
+            >
+              Siguiente →
+            </button>
+          </>
+        ) : pasoActual === 2 ? (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setPasoActual(1)
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              className="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
+            >
+              ← Anterior
+            </button>
+            <button
+              type="button"
+              onClick={irASiguientePaso}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="flex-1 py-3 px-4 rounded-xl text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer text-center"
+            >
+              Siguiente →
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setPasoActual(2)
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              className="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
+            >
+              ← Anterior
+            </button>
+            <button
+              type="button"
+              disabled={!puedeGenerar}
+              onClick={() => {
+                const formEl = document.querySelector('form')
+                formEl?.requestSubmit()
+              }}
+              style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
+              className="flex-1 py-3 px-4 rounded-xl text-white font-black text-xs uppercase tracking-wider shadow-md transition disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed text-center"
+            >
+              {generando ? 'Generando...' : cupoAgotado ? 'Límite diario' : 'Generar Proyecto'}
+            </button>
+          </>
+        )}
+      </div>
     </div>
   )
 }

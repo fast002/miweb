@@ -23,6 +23,34 @@ const PASOS_GENERACION_IA = [
   { hasta: 96, texto: 'Ajustando recursos y evaluación…' },
 ]
 
+interface BloqueDestrezaInicial {
+  id: number
+  competencia: string
+  indicadoresDisponibles: string[]
+  declarativosDisponibles: string[]
+  procedimentalesDisponibles: string[]
+  actitudinalesDisponibles: string[]
+  indicadoresSeleccionados: string[]
+  declarativosSeleccionados: string[]
+  procedimentalesSeleccionados: string[]
+  actitudinalesSeleccionados: string[]
+}
+
+function crearBloqueInicialVacio(id: number, competencia = ''): BloqueDestrezaInicial {
+  return {
+    id,
+    competencia,
+    indicadoresDisponibles: [],
+    declarativosDisponibles: [],
+    procedimentalesDisponibles: [],
+    actitudinalesDisponibles: [],
+    indicadoresSeleccionados: [],
+    declarativosSeleccionados: [],
+    procedimentalesSeleccionados: [],
+    actitudinalesSeleccionados: [],
+  }
+}
+
 export default function PlanificadorInicialPreparatoria() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -53,6 +81,9 @@ export default function PlanificadorInicialPreparatoria() {
   const [gradoSeleccionado, setGradoSeleccionado] = useState('1ero Grado EGB')
   const [ambitoSeleccionado, setAmbitoSeleccionado] = useState('Currículo Integrado Preparatoria')
   const [paraleloSeleccionado, setParaleloSeleccionado] = useState('A')
+
+  // Paso guiado activo (1, 2 o 3)
+  const [pasoActual, setPasoActual] = useState<1 | 2 | 3>(1)
 
   const ambitosPorGrado: Record<string, string[]> = {
     'Inicial 1': [
@@ -91,6 +122,7 @@ export default function PlanificadorInicialPreparatoria() {
 
   const [registrosCurriculares, setRegistrosCurriculares] = useState<any[]>([])
   const [competenciasDisponibles, setCompetenciasDisponibles] = useState<string[]>([])
+  const [busquedaCompetencia, setBusquedaCompetencia] = useState('')
   const [cargandoCurriculo, setCargandoCurriculo] = useState(false)
 
   const [form, setForm] = useState({
@@ -103,23 +135,13 @@ export default function PlanificadorInicialPreparatoria() {
     competenciaEspecifica: ''
   })
 
-  const [bloquesCompetencias, setBloquesCompetencias] = useState([
-    {
-      id: 1,
-      competencia: '',
-      indicadoresDisponibles: [] as string[],
-      declarativosDisponibles: [] as string[],
-      procedimentalesDisponibles: [] as string[],
-      actitudinalesDisponibles: [] as string[],
-      indicadoresSeleccionados: [] as string[],
-      declarativosSeleccionados: [] as string[],
-      procedimentalesSeleccionados: [] as string[],
-      actitudinalesSeleccionados: [] as string[]
-    }
+  const [bloquesCompetencias, setBloquesCompetencias] = useState<BloqueDestrezaInicial[]>([
+    crearBloqueInicialVacio(1)
   ])
 
-  const [mostrarIndicadoresManuales, setMostrarIndicadoresManuales] = useState(false)
+  const [mostrarIndicadoresManuales, setMostrarIndicadoresManuales] = useState(true)
   const [formatoImpresion, setFormatoImpresion] = useState<'oficial_inicial' | 'horizontal_inicial'>('horizontal_inicial')
+  const [compartirComunidad, setCompartirComunidad] = useState<boolean>(true)
 
   const [semanas, setSemanas] = useState(
     Array.from({ length: 8 }, (_, i) => ({
@@ -195,7 +217,6 @@ export default function PlanificadorInicialPreparatoria() {
     }
   }, [ambitoSeleccionado, gradoSeleccionado])
 
-  // Consulta unificada de consumo diario (10) y mensual (60 + créditos extra) en toda la tabla
   const consultarCuotasConsumo = async (userId: string) => {
     try {
       const ahora = new Date()
@@ -252,11 +273,57 @@ export default function PlanificadorInicialPreparatoria() {
       setInstitucion(doc.institutions || doc.instituciones)
       setCreditosExtraMes(Number(doc.creditos_extra_mes || 0))
     }
+
+    if (planId) {
+      const { data: planExistente } = await supabase
+        .from('planificaciones_microcurriculares')
+        .select('compartir_comunidad')
+        .eq('id', planId)
+        .eq('docente_id', user.id)
+        .maybeSingle()
+
+      if (planExistente && typeof planExistente.compartir_comunidad === 'boolean') {
+        setCompartirComunidad(planExistente.compartir_comunidad)
+      }
+    }
+  }
+
+  const construirBloqueDesdeCompetencia = (
+    bloqueId: number,
+    competenciaTexto: string,
+    fuenteDatos = registrosCurriculares
+  ): BloqueDestrezaInicial => {
+    if (!competenciaTexto) {
+      return crearBloqueInicialVacio(bloqueId, '')
+    }
+    const registrosDeCompetencia = fuenteDatos.filter(d => d.competencia === competenciaTexto)
+    const extraerListaUnica = (campo: string) => {
+      const todos = registrosDeCompetencia.flatMap(d => {
+        const val = d[campo]
+        if (!val) return []
+        return typeof val === 'string' ? val.split('\n').map(s => s.trim()).filter(Boolean) : [val]
+      })
+      return Array.from(new Set(todos))
+    }
+
+    return {
+      id: bloqueId,
+      competencia: competenciaTexto,
+      indicadoresDisponibles: extraerListaUnica('indicador'),
+      declarativosDisponibles: extraerListaUnica('declarativo'),
+      procedimentalesDisponibles: extraerListaUnica('procedimental'),
+      actitudinalesDisponibles: extraerListaUnica('actitudinal'),
+      indicadoresSeleccionados: [],
+      declarativosSeleccionados: [],
+      procedimentalesSeleccionados: [],
+      actitudinalesSeleccionados: [],
+    }
   }
 
   const cargarCurriculoDesdeBD = async () => {
     if (!gradoSeleccionado || !ambitoSeleccionado) return
     setCargandoCurriculo(true)
+    setBusquedaCompetencia('')
     try {
       const gradoBusqueda = gradoSeleccionado === '1ero Grado EGB' ? 'Preparatoria' : gradoSeleccionado
       const { data, error } = await supabase
@@ -269,15 +336,18 @@ export default function PlanificadorInicialPreparatoria() {
 
       if (data && data.length > 0) {
         setRegistrosCurriculares(data)
-        const compsUnicas = Array.from(new Set(data.map(d => d.competencia)))
+        const compsUnicas = Array.from(new Set(data.map(d => d.competencia).filter(Boolean)))
         setCompetenciasDisponibles(compsUnicas)
 
         if (compsUnicas.length > 0) {
-          actualizarBloqueCompetencia(bloquesCompetencias[0].id, compsUnicas[0], data)
+          setBloquesCompetencias([construirBloqueDesdeCompetencia(Date.now(), compsUnicas[0], data)])
+        } else {
+          setBloquesCompetencias([crearBloqueInicialVacio(Date.now())])
         }
       } else {
         setRegistrosCurriculares([])
         setCompetenciasDisponibles([])
+        setBloquesCompetencias([crearBloqueInicialVacio(Date.now())])
       }
     } catch (e: any) {
       console.error('Error cargando currículo:', e.message || e)
@@ -286,60 +356,21 @@ export default function PlanificadorInicialPreparatoria() {
     }
   }
 
-  const actualizarBloqueCompetencia = (bloqueId: number, competenciaTexto: string, fuenteDatos = registrosCurriculares) => {
-    const registrosDeCompetencia = fuenteDatos.filter(d => d.competencia === competenciaTexto)
-    const extraerListaUnica = (campo: string) => {
-      const todos = registrosDeCompetencia.flatMap(d => {
-        const val = d[campo]
-        if (!val) return []
-        return typeof val === 'string' ? val.split('\n').map(s => s.trim()).filter(Boolean) : [val]
-      })
-      return Array.from(new Set(todos))
-    }
-
-    setBloquesCompetencias(prev => prev.map(b => {
-      if (b.id === bloqueId) {
-        return {
-          ...b,
-          competencia: competenciaTexto,
-          indicadoresDisponibles: extraerListaUnica('indicador'),
-          declarativosDisponibles: extraerListaUnica('declarativo'),
-          procedimentalesDisponibles: extraerListaUnica('procedimental'),
-          actitudinalesDisponibles: extraerListaUnica('actitudinal'),
-          indicadoresSeleccionados: [],
-          declarativosSeleccionados: [],
-          procedimentalesSeleccionados: [],
-          actitudinalesSeleccionados: []
-        }
+  const toggleCompetenciaEnCajon = (competenciaTexto: string) => {
+    setBloquesCompetencias(prev => {
+      const existe = prev.some(b => b.competencia === competenciaTexto)
+      if (existe) {
+        const filtrados = prev.filter(b => b.competencia !== competenciaTexto)
+        return filtrados.length > 0 ? filtrados : [crearBloqueInicialVacio(Date.now(), '')]
       }
-      return b
-    }))
-  }
-
-  const agregarBloqueCompetencia = () => {
-    const primeraComp = competenciasDisponibles[0] || ''
-    const nuevoId = Date.now()
-    setBloquesCompetencias([
-      ...bloquesCompetencias,
-      {
-        id: nuevoId,
-        competencia: primeraComp,
-        indicadoresDisponibles: [],
-        declarativosDisponibles: [],
-        procedimentalesDisponibles: [],
-        actitudinalesDisponibles: [],
-        indicadoresSeleccionados: [],
-        declarativosSeleccionados: [],
-        procedimentalesSeleccionados: [],
-        actitudinalesSeleccionados: []
-      }
-    ])
-    if (primeraComp) actualizarBloqueCompetencia(nuevoId, primeraComp)
-  }
-
-  const eliminarBloqueCompetencia = (id: number) => {
-    if (bloquesCompetencias.length === 1) return
-    setBloquesCompetencias(bloquesCompetencias.filter(b => b.id !== id))
+      const sinVacias = prev.filter(b => Boolean(b.competencia && b.competencia.trim()))
+      const nuevoBloque = construirBloqueDesdeCompetencia(
+        Date.now() + Math.floor(Math.random() * 1000),
+        competenciaTexto,
+        registrosCurriculares
+      )
+      return [...sinVacias, nuevoBloque]
+    })
   }
 
   const toggleSeleccion = (bloqueId: number, campo: 'indicadoresSeleccionados' | 'declarativosSeleccionados' | 'procedimentalesSeleccionados' | 'actitudinalesSeleccionados', valor: string) => {
@@ -466,7 +497,6 @@ export default function PlanificadorInicialPreparatoria() {
       return
     }
 
-    // Verificación global de cuotas (10 diarias / 60 mensuales + extra)
     const { dia, mes, extra } = await consultarCuotasConsumo(user.id)
     const limiteMensualTotal = LIMITE_MENSUAL_BASE + extra
 
@@ -488,6 +518,8 @@ export default function PlanificadorInicialPreparatoria() {
     const timeoutId = setTimeout(() => controller.abort(), 240000)
 
     try {
+      const bloquesValidos = bloquesCompetencias.filter((b) => Boolean(b.competencia && b.competencia.trim()))
+
       const res = await fetch('/api/generar-plan', { 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -499,7 +531,7 @@ export default function PlanificadorInicialPreparatoria() {
           grado: gradoSeleccionado,
           trimestre: form.trimestre,
           noSemanas: parseInt(form.noSemanas) || 8,
-          bloquesManuales: bloquesCompetencias,
+          bloquesManuales: bloquesValidos.length > 0 ? bloquesValidos : bloquesCompetencias,
           formatoImpresion: formatoImpresion
         })
       })
@@ -535,7 +567,7 @@ export default function PlanificadorInicialPreparatoria() {
               inicio: String(txtInicio).trim(),
               desarrollo: String(txtDesarrollo).trim(),
               cierre: String(txtCierre).trim(),
-              recursos: s.recursos || 'Material concreto, juguetes, recursos lúdicos del entorno.',
+              recursos: s.recursos || 'Material concreto, rincones de juego-trabajo, láminas, recursos lúdicos.',
               tecnica: s.tecnica || 'Observación sistemática',
               instrumento: s.instrumento || 'Lista de cotejo / Registro anecdótico'
             }
@@ -543,9 +575,12 @@ export default function PlanificadorInicialPreparatoria() {
         : semanas
 
       const paraleloSeguro = (paraleloSeleccionado || 'A').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 2) || 'A'
+      const nombreAutor = `${docente?.nombres || ''} ${docente?.apellidos || ''}`.trim() || 'Docente Educamet'
+      const bloquesParaGuardar = bloquesValidos.length > 0 ? bloquesValidos : bloquesCompetencias
 
       const datosPlan = {
         docente_id: user.id,
+        autor_nombre: nombreAutor,
         institucion_id: docente?.institucion_id,
         asignatura: ambitoSeleccionado,
         subnivel: gradoSeleccionado.includes('Inicial') ? 'Educación Inicial' : 'Preparatoria',
@@ -557,9 +592,10 @@ export default function PlanificadorInicialPreparatoria() {
         titulo_sia: data.tituloSia || form.tituloSia,
         descripcion_sia: data.descripcionSia || form.descripcionSia,
         asignaturas_conexion: data.asignaturasConexion || form.asignaturasConexion,
-        competencia_especifica: bloquesCompetencias.map(b => b.competencia).filter(Boolean).join(' | '),
-        bloques_competencias: bloquesCompetencias,
-        semanas: semanasGeneradas
+        competencia_especifica: bloquesParaGuardar.map(b => b.competencia).filter(Boolean).join(' | '),
+        bloques_competencias: bloquesParaGuardar,
+        semanas: semanasGeneradas,
+        compartir_comunidad: compartirComunidad
       }
 
       let queryRes = null
@@ -587,7 +623,7 @@ export default function PlanificadorInicialPreparatoria() {
 
       const nuevoId = queryRes.data.id
       setTimeout(() => {
-        router.push(`/docente/planificadorpiloto/ver?id=${nuevoId}&formato=horizontal`)
+        router.push(`/docente/planificadorinicial/ver?id=${nuevoId}&formato=horizontal`)
       }, 450)
 
     } catch (e: any) {
@@ -607,14 +643,56 @@ export default function PlanificadorInicialPreparatoria() {
   const cuposRestantesMes = Math.max(0, limiteMensualTotal - planificacionesMes)
   const cupoAgotado = cuposRestantesDia === 0 || cuposRestantesMes === 0
   const progresoRedondeado = Math.round(progresoIA)
+  const bloquesMarcados = bloquesCompetencias.filter(b => Boolean(b.competencia && b.competencia.trim()))
+  const competenciasFiltradas = competenciasDisponibles.filter(comp => {
+    const q = busquedaCompetencia.toLowerCase().trim()
+    return !q || comp.toLowerCase().includes(q)
+  })
+  const totalSaberesMarcados = bloquesMarcados.reduce(
+    (acc, b) =>
+      acc +
+      b.indicadoresSeleccionados.length +
+      b.declarativosSeleccionados.length +
+      b.procedimentalesSeleccionados.length +
+      b.actitudinalesSeleccionados.length,
+    0
+  )
+
+  const irASiguientePaso = () => {
+    if (pasoActual === 1) {
+      setPasoActual(2)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else if (pasoActual === 2) {
+      setPasoActual(3)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const pasosGuia = [
+    {
+      num: 1 as const,
+      titulo: 'Paso 1: Datos y destrezas',
+      detalle: `${bloquesMarcados.length} ${bloquesMarcados.length === 1 ? 'seleccionada' : 'seleccionadas'} • ${ambitoSeleccionado || 'Ámbito'}`,
+    },
+    {
+      num: 2 as const,
+      titulo: 'Paso 2: Indicadores y saberes',
+      detalle: totalSaberesMarcados > 0 ? `${totalSaberesMarcados} seleccionados` : 'Opcional (IA apoya)',
+    },
+    {
+      num: 3 as const,
+      titulo: 'Paso 3: Validar y generar',
+      detalle: `${form.noNinos || '0'} niños/as • ${form.noSemanas} sem.`,
+    },
+  ]
 
   return (
-    <div className="planificador-app bg-slate-100 min-h-screen p-6 font-sans relative selection:bg-[#4b4c99] selection:text-white">
+    <div className="planificador-app bg-slate-100 min-h-screen p-3.5 sm:p-6 pb-24 sm:pb-12 font-sans relative selection:bg-[#4b4c99] selection:text-white">
       
       {/* VENTANA FLOTANTE DE PROGRESO 0 % A 100 % */}
       {generandoIA && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4">
-          <div className="bg-white p-8 rounded-[32px] shadow-2xl border border-slate-200 max-w-md w-full text-center space-y-5">
+          <div className="bg-white p-6 sm:p-8 rounded-[28px] sm:rounded-[32px] shadow-2xl border border-slate-200 max-w-md w-full text-center space-y-5">
             <div className="w-16 h-16 bg-indigo-50 text-[#4b4c99] rounded-2xl mx-auto flex items-center justify-center border border-indigo-100 shadow-2xs">
               <span className="text-lg font-black">{progresoRedondeado}%</span>
             </div>
@@ -677,13 +755,13 @@ export default function PlanificadorInicialPreparatoria() {
       {/* MODAL COMPRA DE CRÉDITOS EXTRA ($0.15 POR PLANIFICACIÓN) */}
       {mostrarModalCompra && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-[32px] max-w-2xl w-full p-6 md:p-8 shadow-2xl border border-slate-200 space-y-5 my-8">
-            <div className="flex justify-between items-start border-b border-slate-100 pb-4">
+          <div className="bg-white rounded-[28px] sm:rounded-[32px] max-w-2xl w-full p-5 sm:p-8 shadow-2xl border border-slate-200 space-y-5 my-8">
+            <div className="flex justify-between items-start border-b border-slate-100 pb-4 gap-3">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#f6c358]/30 text-slate-900">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#f6c358]/30 text-slate-900 inline-block">
                   Ampliación de Cupo Mensual • $0.15 por planificación
                 </span>
-                <h2 className="text-lg font-black text-slate-900 mt-1.5">
+                <h2 className="text-base sm:text-lg font-black text-slate-900 mt-1.5">
                   Comprar Planificaciones Adicionales
                 </h2>
               </div>
@@ -692,7 +770,7 @@ export default function PlanificadorInicialPreparatoria() {
                   setMostrarModalCompra(false)
                   setMensajeCompra(null)
                 }}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-2.5 py-1 rounded-xl bg-slate-100 cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 font-black text-xs px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer shrink-0"
               >
                 Cerrar
               </button>
@@ -721,16 +799,16 @@ export default function PlanificadorInicialPreparatoria() {
             ) : (
               <form onSubmit={handleEnviarCompraCreditos} className="space-y-5 text-xs">
                 <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
-                  <div className="flex justify-between items-center">
+                  <div className="flex justify-between items-center gap-2">
                     <label className="font-black text-slate-700 uppercase text-[11px]">
                       ¿Cuántas planificaciones adicionales deseas añadir?
                     </label>
-                    <span className="text-xs font-black text-[#4b4c99]">
+                    <span className="text-xs font-black text-[#4b4c99] shrink-0">
                       $0.15 USD c/u
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[10, 20, 50, 100].map((pack) => (
                       <button
                         type="button"
@@ -747,7 +825,7 @@ export default function PlanificadorInicialPreparatoria() {
                     ))}
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 pt-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-slate-600">Cantidad exacta:</span>
                       <input
@@ -759,7 +837,7 @@ export default function PlanificadorInicialPreparatoria() {
                         className="w-24 p-2 border-2 border-slate-300 rounded-xl font-black text-slate-900 text-center bg-white outline-none focus:border-[#4b4c99]"
                       />
                     </div>
-                    <div className="text-right">
+                    <div className="sm:text-right">
                       <span className="block text-[10px] font-bold text-slate-500 uppercase">Total a Depositar</span>
                       <span className="text-xl font-black text-[#4b4c99]">
                         ${(cantidadCompra * PRECIO_CREDITO).toFixed(2)} USD
@@ -768,7 +846,7 @@ export default function PlanificadorInicialPreparatoria() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
                     onClick={() => setMetodoPagoCompra('TRANSFERENCIA')}
@@ -800,10 +878,10 @@ export default function PlanificadorInicialPreparatoria() {
                       <p>Cédula: 0350106142 • Correo: educametcap@gmail.com</p>
                     </div>
                     {CUENTAS_BANCARIAS.map((cta) => (
-                      <div key={cta.numero} className="flex justify-between items-center bg-white px-3 py-2 rounded-xl border border-slate-200">
-                        <div>
-                          <span className="font-bold text-slate-800">{cta.banco} ({cta.tipo})</span>
-                          <span className="text-slate-600 ml-2 font-mono font-bold">{cta.numero}</span>
+                      <div key={cta.numero} className="flex justify-between items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                        <div className="min-w-0">
+                          <span className="font-bold text-slate-800 block sm:inline">{cta.banco} ({cta.tipo})</span>
+                          <span className="text-slate-600 sm:ml-2 font-mono font-bold text-[11px]">{cta.numero}</span>
                         </div>
                         <button
                           type="button"
@@ -812,7 +890,7 @@ export default function PlanificadorInicialPreparatoria() {
                             setCuentaCopiada(cta.numero)
                             setTimeout(() => setCuentaCopiada(''), 2000)
                           }}
-                          className="text-[10px] font-black text-[#4b4c99] uppercase cursor-pointer"
+                          className="text-[10px] font-black text-[#4b4c99] uppercase cursor-pointer shrink-0"
                         >
                           {cuentaCopiada === cta.numero ? 'Copiado' : 'Copiar'}
                         </button>
@@ -863,11 +941,11 @@ export default function PlanificadorInicialPreparatoria() {
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-2 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setMostrarModalCompra(false)}
-                    className="px-4 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-xl cursor-pointer"
+                    className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-xl cursor-pointer"
                   >
                     Cancelar
                   </button>
@@ -875,7 +953,7 @@ export default function PlanificadorInicialPreparatoria() {
                     type="submit"
                     disabled={enviandoCompra}
                     style={{ backgroundColor: '#4b4c99' }}
-                    className="px-6 py-2.5 text-white font-black uppercase tracking-wider rounded-xl shadow-md cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto px-6 py-2.5 text-white font-black uppercase tracking-wider rounded-xl shadow-md cursor-pointer disabled:opacity-50"
                   >
                     {enviandoCompra ? 'Enviando Comprobante...' : 'Registrar Compra de Créditos'}
                   </button>
@@ -886,366 +964,703 @@ export default function PlanificadorInicialPreparatoria() {
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6">
         
-        {/* ENCABEZADO */}
-        <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs flex justify-between items-center flex-wrap gap-4">
-          <div>
-            <Link href="/docente/planificador" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 font-semibold mb-2 transition">
-              Volver a Piloto Zona 6 por Materia
-            </Link>
-            <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">
-              Planificación Microcurricular — Inicial y Preparatoria
-            </h1>
-            <p className="text-xs text-slate-500 font-semibold mt-0.5">
-              Acceso abierto a Inicial y Preparatoria • Cuota compartida: 10 planificaciones diarias / {limiteMensualTotal} mensuales
-            </p>
+        {/* ENCABEZADO + BARRA DE 3 PASOS GUIADOS */}
+        <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
+          <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4">
+            <div className="space-y-1">
+              <Link href="/docente/planificador" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-[#4b4c99] font-bold transition">
+                ← Volver a Piloto Zona 6 por Materia
+              </Link>
+              <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight">
+                Planificación Microcurricular — Inicial y Preparatoria
+              </h1>
+              <p className="text-xs text-slate-500 font-semibold">
+                {institucion?.nombre_institucion ? `${institucion.nombre_institucion} • ` : ''}
+                10 planificaciones diarias / {limiteMensualTotal} mensuales
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className={`px-3 py-2 rounded-xl sm:rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+                cuposRestantesDia === 0
+                  ? 'bg-rose-50 text-rose-800 border-rose-200' 
+                  : 'bg-indigo-50 text-[#4b4c99] border-indigo-200'
+              }`}>
+                <span className="w-2 h-2 rounded-full bg-current"></span>
+                <span>Hoy: {cuposRestantesDia}/{LIMITE_DIARIO}</span>
+              </div>
+
+              <div className={`px-3 py-2 rounded-xl sm:rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+                cuposRestantesMes === 0
+                  ? 'bg-rose-50 text-rose-800 border-rose-200' 
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              }`}>
+                <span className="w-2 h-2 rounded-full bg-current"></span>
+                <span>
+                  Mes: {cuposRestantesMes}/{limiteMensualTotal}
+                  {creditosExtraMes > 0 ? ` (+${creditosExtraMes} extra)` : ''}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMostrarModalCompra(true)}
+                style={{ backgroundColor: '#f6c358', color: '#422006' }}
+                className="px-3.5 py-2 font-black text-[11px] rounded-xl sm:rounded-2xl shadow-2xs hover:opacity-95 transition cursor-pointer uppercase tracking-wider"
+              >
+                + Créditos
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <div className={`px-3.5 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
-              cuposRestantesDia === 0
-                ? 'bg-rose-50 text-rose-800 border-rose-200' 
-                : 'bg-indigo-50 text-[#4b4c99] border-indigo-200'
-            }`}>
-              <span className="w-2 h-2 rounded-full bg-current"></span>
-              <span>Hoy: {cuposRestantesDia}/{LIMITE_DIARIO}</span>
-            </div>
-
-            <div className={`px-3.5 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
-              cuposRestantesMes === 0
-                ? 'bg-rose-50 text-rose-800 border-rose-200' 
-                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-            }`}>
-              <span className="w-2 h-2 rounded-full bg-current"></span>
-              <span>
-                Mes: {cuposRestantesMes}/{limiteMensualTotal}
-                {creditosExtraMes > 0 ? ` (+${creditosExtraMes} extra)` : ''}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setMostrarModalCompra(true)}
-              style={{ backgroundColor: '#f6c358', color: '#422006' }}
-              className="px-4 py-2.5 font-black text-xs rounded-2xl shadow-2xs hover:opacity-95 transition cursor-pointer uppercase tracking-wider"
-            >
-              + Comprar Créditos
-            </button>
-
-            <button
-              type="button"
-              onClick={generarYGuardarPlanificacion}
-              disabled={generandoIA || cupoAgotado}
-              style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
-              className="px-7 py-3.5 text-white font-black text-xs rounded-2xl shadow-md hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:cursor-not-allowed"
-            >
-              {generandoIA ? 'Procesando...' : cuposRestantesMes === 0 ? 'Cupo mensual agotado' : cuposRestantesDia === 0 ? 'Límite diario (10/10)' : 'Generar planificación'}
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100">
+            {pasosGuia.map((p) => {
+              const activo = pasoActual === p.num
+              return (
+                <button
+                  key={p.num}
+                  type="button"
+                  onClick={() => setPasoActual(p.num)}
+                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                    activo
+                      ? 'bg-indigo-50/80 border-[#4b4c99] text-slate-950'
+                      : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div>
+                    <p className={`text-xs font-black ${activo ? 'text-[#4b4c99]' : 'text-slate-900'}`}>
+                      {p.titulo}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                      {p.detalle}
+                    </p>
+                  </div>
+                  <span
+                    className={`w-6 h-6 rounded-full text-xs font-black flex items-center justify-center shrink-0 ${
+                      activo ? 'bg-[#4b4c99] text-white' : 'bg-white text-slate-700 border border-slate-300'
+                    }`}
+                  >
+                    {p.num}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
 
-        <form onSubmit={(e) => e.preventDefault()} className="space-y-6">
+        <form onSubmit={(e) => e.preventDefault()} className="space-y-4 sm:space-y-6">
           
-          {/* CONTEXTO CURRICULAR */}
-          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-xs border border-slate-200/80">
-            <h2 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2 mb-4 pb-3 border-b border-slate-100">
-              Datos informativos y contexto
-            </h2>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-              
-              <div>
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Grado / Nivel</label>
-                <select 
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-bold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer text-left"
-                  value={gradoSeleccionado}
-                  onChange={(e) => handleGradoChange(e.target.value)}
-                >
-                  {gradosInicialPrepDisponibles.map((g, i) => (
-                    <option key={i} value={g}>{g}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="lg:col-span-2">
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Ámbito de Desarrollo / Asignatura</label>
-                <select 
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-bold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer text-left"
-                  value={ambitoSeleccionado}
-                  onChange={(e) => setAmbitoSeleccionado(e.target.value)}
-                >
-                  {(ambitosPorGrado[gradoSeleccionado] || []).map((amb, i) => (
-                    <option key={i} value={amb}>{amb}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Trimestre</label>
-                <select 
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-bold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer text-left"
-                  value={form.trimestre}
-                  onChange={(e) => setForm({...form, trimestre: e.target.value})}
-                >
-                  <option value="Primer Trimestre">Primer Trimestre</option>
-                  <option value="Segundo Trimestre">Segundo Trimestre</option>
-                  <option value="Tercer Trimestre">Tercer Trimestre</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Paralelo</label>
-                <input 
-                  type="text" 
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-black text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs text-left uppercase"
-                  value={paraleloSeleccionado}
-                  onChange={(e) => setParaleloSeleccionado(e.target.value)}
-                  maxLength={2}
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">No. de semanas</label>
-                <input 
-                  type="number" 
-                  min="1"
-                  max="12"
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-black text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs text-left"
-                  value={form.noSemanas}
-                  onChange={(e) => handleNoSemanasChange(e.target.value)}
-                />
-              </div>
-
-            </div>
-          </div>
-
-          {/* MATRIZ DE COMPETENCIAS / DESTREZAS */}
-          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-xs border border-slate-200/80">
-            <div className="flex justify-between items-center mb-4 pb-3 border-b border-slate-100 flex-wrap gap-2">
-              <h2 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                Competencias específicas / Destrezas
-              </h2>
-              <button 
-                type="button" 
-                onClick={agregarBloqueCompetencia}
-                className="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl transition border border-indigo-200 cursor-pointer shadow-2xs"
-              >
-                + Añadir Bloque de Destreza
-              </button>
-            </div>
-            
-            <div className="space-y-6">
-              <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                Selecciona las destrezas para este trimestre. Si no marcas indicadores manuales, la inteligencia artificial estructurará automáticamente los saberes y experiencias semanales.
-              </p>
-
-              {bloquesCompetencias.map((bloque, idx) => (
-                <div key={bloque.id} className="p-5 border-2 border-slate-200 rounded-2xl bg-slate-50/50 space-y-3">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-black text-slate-700 uppercase">Bloque de Destreza #{idx + 1}</span>
-                    {bloquesCompetencias.length > 1 && (
-                      <button 
-                        type="button" 
-                        onClick={() => eliminarBloqueCompetencia(bloque.id)}
-                        className="text-xs font-bold text-rose-600 hover:underline bg-transparent border-0 cursor-pointer"
-                      >
-                        Eliminar bloque
-                      </button>
-                    )}
+          {/* =====================================================================
+              PASO 1: DATOS INFORMATIVOS, ÁMBITO Y CAJÓN DE DESTREZAS/COMPETENCIAS
+              ===================================================================== */}
+          {pasoActual === 1 && (
+            <div className="space-y-4 sm:space-y-6">
+              <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl shadow-xs border border-slate-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg bg-[#4b4c99] text-white text-[10px] font-black uppercase tracking-wider">
+                      Paso 1
+                    </span>
+                    <h2 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider">
+                      Datos informativos y contexto
+                    </h2>
                   </div>
-
+                  <span className="text-[11px] font-bold text-[#4b4c99] bg-indigo-50 px-2.5 py-1 rounded-lg">
+                    {gradoSeleccionado} "{(paraleloSeleccionado || 'A').toUpperCase()}" • {form.noSemanas} sem.
+                  </span>
+                </div>
+                
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5 sm:gap-4">
+                  
                   <div>
-                    <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Destreza / Competencia:</label>
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Grado / Nivel</label>
                     <select 
-                      className="w-full p-3.5 border-2 border-slate-300 rounded-xl text-xs font-semibold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer"
-                      value={bloque.competencia}
-                      onChange={(e) => actualizarBloqueCompetencia(bloque.id, e.target.value)}
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer text-left"
+                      value={gradoSeleccionado}
+                      onChange={(e) => handleGradoChange(e.target.value)}
                     >
-                      <option value="">-- Seleccionar destreza de la matriz oficial --</option>
-                      {competenciasDisponibles.map((comp, i) => (
-                        <option key={i} value={comp}>{comp}</option>
+                      {gradosInicialPrepDisponibles.map((g, i) => (
+                        <option key={i} value={g}>{g}</option>
                       ))}
                     </select>
                   </div>
-                </div>
-              ))}
-            </div>
-          </div>
 
-          {/* SELECCIÓN MANUAL 1 A 1 (OPCIONAL) */}
-          <div className="bg-indigo-50/40 p-6 rounded-3xl shadow-xs border-2 border-indigo-200">
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-bold text-slate-700 flex items-center gap-2">
-                Selección detallada de indicadores y saberes: 
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Ámbito de Desarrollo / Asignatura</label>
+                    <select 
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer text-left"
+                      value={ambitoSeleccionado}
+                      onChange={(e) => setAmbitoSeleccionado(e.target.value)}
+                    >
+                      {(ambitosPorGrado[gradoSeleccionado] || []).map((amb, i) => (
+                        <option key={i} value={amb}>{amb}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Trimestre</label>
+                    <select 
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer text-left"
+                      value={form.trimestre}
+                      onChange={(e) => setForm({...form, trimestre: e.target.value})}
+                    >
+                      <option value="Primer Trimestre">Primer Trimestre</option>
+                      <option value="Segundo Trimestre">Segundo Trimestre</option>
+                      <option value="Tercer Trimestre">Tercer Trimestre</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Paralelo</label>
+                    <input 
+                      type="text" 
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-black text-slate-950 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs text-left uppercase"
+                      value={paraleloSeleccionado}
+                      onChange={(e) => setParaleloSeleccionado(e.target.value)}
+                      maxLength={2}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">No. de semanas</label>
+                    <input 
+                      type="number" 
+                      min="1"
+                      max="12"
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-black text-slate-950 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs text-left"
+                      value={form.noSemanas}
+                      onChange={(e) => handleNoSemanasChange(e.target.value)}
+                    />
+                  </div>
+
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <span>
+                    <strong className="text-slate-900">Matriz oficial:</strong>{' '}
+                    {cargandoCurriculo
+                      ? 'Consultando destrezas...'
+                      : `${competenciasDisponibles.length} destrezas disponibles en ${ambitoSeleccionado || 'el ámbito'}`}
+                  </span>
+                  <span className="font-bold text-[#4b4c99]">
+                    {bloquesMarcados.length}{' '}
+                    {bloquesMarcados.length === 1 ? 'destreza seleccionada' : 'destrezas seleccionadas'}
+                  </span>
+                </div>
+              </div>
+
+              {/* CAJÓN DE SELECCIÓN DE DESTREZAS / COMPETENCIAS */}
+              <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl shadow-xs border border-slate-200/80 space-y-4">
+                <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-3 pb-3 border-b border-slate-100">
+                  <div>
+                    <h2 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                      Selección de competencias específicas / destrezas
+                    </h2>
+                    <p className="text-xs font-bold text-[#4b4c99] mt-0.5">
+                      {bloquesMarcados.length}{' '}
+                      {bloquesMarcados.length === 1 ? 'competencia seleccionada' : 'competencias seleccionadas'}
+                    </p>
+                  </div>
+
+                  <div className="relative flex items-center">
+                    <svg
+                      className="w-3.5 h-3.5 text-slate-600 absolute left-3.5 pointer-events-none"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      viewBox="0 0 24 24"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z" />
+                    </svg>
+                    <input
+                      type="text"
+                      value={busquedaCompetencia}
+                      onChange={(e) => setBusquedaCompetencia(e.target.value)}
+                      placeholder="Buscar destreza o competencia..."
+                      className="w-full sm:w-64 pl-9 pr-3 py-2 border-2 border-slate-400 rounded-full text-xs font-bold text-slate-950 bg-white focus:border-[#4b4c99] focus:ring-4 focus:ring-[#4b4c99]/20 outline-none transition"
+                    />
+                  </div>
+                </div>
+
+                {cargandoCurriculo ? (
+                  <div className="py-8 text-center text-xs font-bold text-slate-500">
+                    Cargando destrezas de {ambitoSeleccionado}...
+                  </div>
+                ) : competenciasFiltradas.length === 0 ? (
+                  <div className="py-8 text-center bg-slate-50 rounded-2xl border border-slate-200 text-xs font-semibold text-slate-500">
+                    No hay destrezas registradas para {ambitoSeleccionado} ({gradoSeleccionado}).
+                  </div>
+                ) : (
+                  <div className="max-h-80 overflow-y-auto pr-1 space-y-2.5 bg-slate-50/50 p-3.5 rounded-2xl border border-slate-200/80">
+                    {competenciasFiltradas.map((comp, i) => {
+                      const estaMarcada = bloquesMarcados.some(b => b.competencia === comp)
+                      return (
+                        <label
+                          key={i}
+                          className={`flex items-start gap-3 p-3.5 rounded-2xl border transition-all cursor-pointer select-none ${
+                            estaMarcada
+                              ? 'bg-indigo-50/80 border-[#4b4c99] shadow-2xs ring-1 ring-[#4b4c99]/25'
+                              : 'bg-white border-slate-200/90 hover:border-[#4b4c99]/40'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={estaMarcada}
+                            onChange={() => toggleCompetenciaEnCajon(comp)}
+                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#4b4c99] focus:ring-[#4b4c99] cursor-pointer shrink-0"
+                          />
+                          <span className={`text-xs leading-relaxed ${estaMarcada ? 'font-bold text-slate-950' : 'font-medium text-slate-800'}`}>
+                            {comp}
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* Botón Siguiente del Paso 1 */}
+                <div className="hidden sm:flex justify-between items-center pt-3 border-t border-slate-100">
+                  <Link 
+                    href="/docente/planificador" 
+                    className="px-6 py-3 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-2xl border-2 border-slate-300 transition"
+                  >
+                    Cancelar
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={irASiguientePaso}
+                    style={{ backgroundColor: '#4b4c99' }}
+                    className="px-8 py-3.5 text-white font-black text-xs rounded-2xl shadow-md hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer"
+                  >
+                    Siguiente →
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =====================================================================
+              PASO 2: SELECCIÓN MANUAL DE INDICADORES Y SABERES (OPCIONAL, IA APOYA)
+              ===================================================================== */}
+          {pasoActual === 2 && (
+            <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl shadow-xs border border-slate-200/80 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#45b3a5] text-white text-[10px] font-black uppercase tracking-wider">
+                    Paso 2
+                  </span>
+                  <h3 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider">
+                    Selección detallada de indicadores y saberes ({totalSaberesMarcados} seleccionados)
+                  </h3>
+                </div>
                 <button 
                   type="button" 
                   onClick={() => setMostrarIndicadoresManuales(!mostrarIndicadoresManuales)}
-                  className="text-indigo-600 underline font-bold cursor-pointer bg-transparent border-0 text-xs"
+                  className="self-start sm:self-auto px-3.5 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold cursor-pointer"
                 >
-                  {mostrarIndicadoresManuales ? 'Cerrar' : 'Configurar'}
+                  {mostrarIndicadoresManuales ? 'Ocultar' : 'Desplegar'}
                 </button>
-              </span>
-              <button 
-                type="button" 
-                onClick={() => setMostrarIndicadoresManuales(!mostrarIndicadoresManuales)}
-                className="text-xs text-indigo-600 font-bold bg-transparent border-0 cursor-pointer flex items-center gap-1"
-              >
-                {mostrarIndicadoresManuales ? 'Ocultar' : 'Desplegar'}
-              </button>
+              </div>
+
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/90 border border-amber-300/80 text-xs text-slate-800 leading-relaxed">
+                <strong className="font-black text-amber-950">¿No deseas marcar indicadores o saberes manualmente?</strong>{' '}
+                Si no seleccionas indicadores ni saberes, <strong>la IA lo hará por ti</strong> estructurando automáticamente los saberes y experiencias semanales para las {form.noSemanas} semanas.
+              </div>
+              
+              {mostrarIndicadoresManuales && (
+                <div className="p-4 sm:p-6 bg-slate-50 rounded-2xl text-xs space-y-6 border border-slate-200">
+                  {bloquesMarcados.length === 0 ? (
+                    <p className="text-xs text-slate-500 font-semibold text-center py-5 bg-white rounded-xl border border-slate-200">
+                      Marca una o más destrezas en el Paso 1 para mostrar sus indicadores y saberes.
+                    </p>
+                  ) : (
+                    bloquesMarcados.map((bloque, bIndex) => (
+                      <div key={bloque.id} className="space-y-4 p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200">
+                        <h5 className="font-bold text-indigo-950 text-xs leading-relaxed">
+                          <span className="uppercase text-[10px] font-black text-indigo-700 block mb-0.5">
+                            Destreza #{bIndex + 1}
+                          </span>
+                          {bloque.competencia}
+                        </h5>
+
+                        <div className="space-y-2">
+                          <span className="font-bold text-slate-700 block uppercase text-[10px]">Indicadores de Evaluación:</span>
+                          {bloque.indicadoresDisponibles.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic">Sin indicadores específicos registrados para esta destreza.</p>
+                          ) : (
+                            bloque.indicadoresDisponibles.map((ind, i) => (
+                              <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                                <input 
+                                  type="checkbox" 
+                                  checked={bloque.indicadoresSeleccionados.includes(ind)}
+                                  onChange={() => toggleSeleccion(bloque.id, 'indicadoresSeleccionados', ind)}
+                                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
+                                />
+                                <span className="text-slate-800 font-medium leading-relaxed">{ind}</span>
+                              </label>
+                            ))
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="font-bold text-amber-700 block uppercase text-[10px]">Saberes Declarativos:</span>
+                          {bloque.declarativosDisponibles.map((sab, i) => (
+                            <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                              <input 
+                                type="checkbox" 
+                                checked={bloque.declarativosSeleccionados.includes(sab)}
+                                onChange={() => toggleSeleccion(bloque.id, 'declarativosSeleccionados', sab)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 cursor-pointer shrink-0"
+                              />
+                              <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                            </label>
+                          ))}
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="font-bold text-teal-700 block uppercase text-[10px]">Saberes Procedimentales:</span>
+                          {bloque.procedimentalesDisponibles.map((sab, i) => (
+                            <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                              <input 
+                                type="checkbox" 
+                                checked={bloque.procedimentalesSeleccionados.includes(sab)}
+                                onChange={() => toggleSeleccion(bloque.id, 'procedimentalesSeleccionados', sab)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-600 cursor-pointer shrink-0"
+                              />
+                              <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                            </label>
+                          ))}
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="font-bold text-rose-700 block uppercase text-[10px]">Saberes Actitudinales:</span>
+                          {bloque.actitudinalesDisponibles.map((sab, i) => (
+                            <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                              <input 
+                                type="checkbox" 
+                                checked={bloque.actitudinalesSeleccionados.includes(sab)}
+                                onChange={() => toggleSeleccion(bloque.id, 'actitudinalesSeleccionados', sab)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 cursor-pointer shrink-0"
+                              />
+                              <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                            </label>
+                          ))}
+                        </div>
+
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* Botones Anterior y Siguiente del Paso 2 */}
+              <div className="hidden sm:flex justify-between items-center pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasoActual(1)
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  }}
+                  className="px-6 py-3 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-2xl border-2 border-slate-300 transition cursor-pointer"
+                >
+                  ← Anterior
+                </button>
+                <button
+                  type="button"
+                  onClick={irASiguientePaso}
+                  style={{ backgroundColor: '#4b4c99' }}
+                  className="px-8 py-3.5 text-white font-black text-xs rounded-2xl shadow-md hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer"
+                >
+                  Siguiente →
+                </button>
+              </div>
             </div>
-            
-            {mostrarIndicadoresManuales && (
-              <div className="mt-4 p-6 bg-white rounded-2xl text-xs space-y-6 border border-indigo-100 shadow-md">
-                <div className="border-b pb-2">
-                  <h4 className="font-black text-slate-800 text-sm">Selección de Indicadores y Saberes Específicos</h4>
-                  <p className="text-slate-500 text-[11px]">Marca los elementos que deseas enfatizar en la experiencia.</p>
+          )}
+
+          {/* =====================================================================
+              PASO 3: VALIDAR, SITUACIÓN DE APRENDIZAJE Y GENERAR PLANIFICACIÓN
+              ===================================================================== */}
+          {pasoActual === 3 && (
+            <div className="space-y-4 sm:space-y-6">
+              <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl shadow-xs border border-slate-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg bg-[#f6c358] text-[#262161] text-[10px] font-black uppercase tracking-wider">
+                      Paso 3
+                    </span>
+                    <h2 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider">
+                      Validar selección y Situación de Aprendizaje
+                    </h2>
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {form.noNinos || '0'} niños/as
+                  </span>
                 </div>
 
-                {bloquesCompetencias.map((bloque, bIndex) => (
-                  <div key={bloque.id} className="space-y-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
-                    <h5 className="font-bold text-indigo-900 text-xs uppercase">
-                      Bloque #{bIndex + 1}: {bloque.competencia || 'Seleccione una destreza arriba'}
-                    </h5>
-
-                    <div className="space-y-2">
-                      <span className="font-bold text-slate-700 block uppercase text-[10px]">Indicadores de Evaluación:</span>
-                      {bloque.indicadoresDisponibles.map((ind, i) => (
-                        <label key={i} className="flex items-start gap-2.5 p-2.5 bg-white border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                          <input 
-                            type="checkbox" 
-                            checked={bloque.indicadoresSeleccionados.includes(ind)}
-                            onChange={() => toggleSeleccion(bloque.id, 'indicadoresSeleccionados', ind)}
-                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
-                          />
-                          <span className="text-slate-800 font-medium leading-relaxed">{ind}</span>
-                        </label>
-                      ))}
-                    </div>
-
-                    <div className="space-y-2">
-                      <span className="font-bold text-amber-700 block uppercase text-[10px]">Saberes Declarativos:</span>
-                      {bloque.declarativosDisponibles.map((sab, i) => (
-                        <label key={i} className="flex items-start gap-2.5 p-2.5 bg-white border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                          <input 
-                            type="checkbox" 
-                            checked={bloque.declarativosSeleccionados.includes(sab)}
-                            onChange={() => toggleSeleccion(bloque.id, 'declarativosSeleccionados', sab)}
-                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 cursor-pointer shrink-0"
-                          />
-                          <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
-                        </label>
-                      ))}
-                    </div>
-
-                    <div className="space-y-2">
-                      <span className="font-bold text-teal-700 block uppercase text-[10px]">Saberes Procedimentales:</span>
-                      {bloque.procedimentalesDisponibles.map((sab, i) => (
-                        <label key={i} className="flex items-start gap-2.5 p-2.5 bg-white border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                          <input 
-                            type="checkbox" 
-                            checked={bloque.procedimentalesSeleccionados.includes(sab)}
-                            onChange={() => toggleSeleccion(bloque.id, 'procedimentalesSeleccionados', sab)}
-                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-600 cursor-pointer shrink-0"
-                          />
-                          <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
-                        </label>
-                      ))}
-                    </div>
-
-                    <div className="space-y-2">
-                      <span className="font-bold text-rose-700 block uppercase text-[10px]">Saberes Actitudinales:</span>
-                      {bloque.actitudinalesDisponibles.map((sab, i) => (
-                        <label key={i} className="flex items-start gap-2.5 p-2.5 bg-white border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                          <input 
-                            type="checkbox" 
-                            checked={bloque.actitudinalesSeleccionados.includes(sab)}
-                            onChange={() => toggleSeleccion(bloque.id, 'actitudinalesSeleccionados', sab)}
-                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 cursor-pointer shrink-0"
-                          />
-                          <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
-                        </label>
-                      ))}
-                    </div>
-
+                {/* Resumen de validación */}
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="bg-white p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Grado y ámbito</span>
+                    <span className="font-bold text-slate-900">
+                      {gradoSeleccionado} • {ambitoSeleccionado}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  <div className="bg-white p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Destrezas / bloques</span>
+                    <span className="font-black text-[#4b4c99]">
+                      {bloquesMarcados.length > 0
+                        ? `${bloquesMarcados.length} ${bloquesMarcados.length === 1 ? 'destreza configurada' : 'destrezas configuradas'}`
+                        : 'IA seleccionará destrezas del ámbito'}
+                    </span>
+                  </div>
+                  <div className="bg-white p-3 rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Indicadores y saberes</span>
+                    <span className="font-bold text-slate-900">
+                      {totalSaberesMarcados > 0
+                        ? `${totalSaberesMarcados} seleccionados por ti`
+                        : 'Se asignarán automáticamente por IA'}
+                    </span>
+                  </div>
+                </div>
+                
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Título de la Experiencia</label>
+                    <input 
+                      type="text" 
+                      value={form.tituloSia}
+                      onChange={(e) => setForm({...form, tituloSia: e.target.value})}
+                      placeholder="Ej: Jugando aprendo a convivir en armonía..."
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs" 
+                    />
+                  </div>
 
-          {/* SITUACIÓN DE APRENDIZAJE Y DATOS ADMINISTRATIVOS */}
-          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-xs border border-slate-200/80 space-y-4">
-            <h2 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2 pb-3 border-b border-slate-100">
-              Situación de Aprendizaje y Conexiones
-            </h2>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Título de la Experiencia</label>
-                <input 
-                  type="text" 
-                  value={form.tituloSia}
-                  onChange={(e) => setForm({...form, tituloSia: e.target.value})}
-                  placeholder="Ej: Jugando aprendo a convivir en armonía..."
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-semibold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs" 
-                />
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Número de niñas y niños</label>
+                    <input 
+                      type="text" 
+                      value={form.noNinos}
+                      onChange={(e) => setForm({...form, noNinos: e.target.value})}
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-black text-slate-950 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs" 
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Formato de vista / exportación</label>
+                    <select
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-bold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs cursor-pointer"
+                      value={formatoImpresion}
+                      onChange={(e) => setFormatoImpresion(e.target.value as any)}
+                    >
+                      <option value="horizontal_inicial">Formato horizontal / ficha semanal</option>
+                      <option value="oficial_inicial">Formato oficial Inicial / Preparatoria</option>
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">
+                      Descripción de la Experiencia <span className="text-orange-700 font-bold uppercase text-[9px]">Opcional</span>
+                    </label>
+                    <textarea 
+                      rows={2} 
+                      value={form.descripcionSia}
+                      onChange={(e) => setForm({...form, descripcionSia: e.target.value})}
+                      placeholder="Opcional: Describe el escenario lúdico de aprendizaje. Si lo dejas vacío, la IA lo generará." 
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-semibold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition resize-none shadow-2xs"
+                    ></textarea>
+                  </div>
+
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider mb-1.5">Conexiones curriculares (Ámbitos relacionados)</label>
+                    <textarea 
+                      rows={2} 
+                      value={form.asignaturasConexion}
+                      onChange={(e) => setForm({...form, asignaturasConexion: e.target.value})}
+                      placeholder="- Identidad y Autonomía&#10;- Convivencia&#10;- Expresión Artística"
+                      className="w-full p-3 sm:p-3.5 border-2 border-slate-400 rounded-2xl text-xs font-semibold text-slate-900 bg-white focus:border-[#4b4c99] outline-none transition resize-none shadow-2xs"
+                    ></textarea>
+                  </div>
+                </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Número de niñas y niños</label>
-                <input 
-                  type="text" 
-                  value={form.noNinos}
-                  onChange={(e) => setForm({...form, noNinos: e.target.value})}
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-semibold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition shadow-2xs" 
-                />
+              {/* TARJETA UX: COMPARTIR EN EL BANCO COLABORATIVO EDUCAMET */}
+              <div
+                className={`p-4 sm:p-6 rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 shadow-xs ${
+                  compartirComunidad
+                    ? 'border-[#45b3a5] bg-gradient-to-r from-[#4b4c99]/[0.05] via-white to-[#45b3a5]/[0.09]'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div
+                      className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 transition-colors ${
+                        compartirComunidad
+                          ? 'bg-[#45b3a5] text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                      </svg>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#f6c358] text-[#262161] font-black text-[10px] uppercase tracking-wider">
+                          Comunidad Educamet
+                        </span>
+                        <h3 className="text-xs sm:text-sm font-black text-slate-900">
+                          ¿Quieres compartir esta planificación con más docentes del país?
+                        </h3>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {compartirComunidad ? (
+                          <>
+                            <strong className="text-[#1b6e64]">Activado:</strong> Tu planificación aparecerá en el{' '}
+                            <strong>Banco Colaborativo</strong> para inspirar a otros colegas. Nadie podrá editar tu original y tus datos privados nunca se comparten.
+                          </>
+                        ) : (
+                          <>
+                            <strong className="text-slate-700">Modo privado:</strong> Esta planificación se guardará únicamente en tu panel personal y no será visible para otros docentes.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Compartir planificación con otros docentes"
+                    className="grid grid-cols-2 sm:flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/90 shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCompartirComunidad(true)}
+                      className={`px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        compartirComunidad
+                          ? 'bg-[#45b3a5] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-white/70'
+                      }`}
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.8" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                      <span>Sí, compartir</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCompartirComunidad(false)}
+                      className={`px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        !compartirComunidad
+                          ? 'bg-slate-800 text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-white/70'
+                      }`}
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                      </svg>
+                      <span>No, solo para mí</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div className="md:col-span-2">
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Descripción de la Experiencia <span className="text-orange-600 font-bold uppercase text-[9px]">Opcional</span></label>
-                <textarea 
-                  rows={2} 
-                  value={form.descripcionSia}
-                  onChange={(e) => setForm({...form, descripcionSia: e.target.value})}
-                  placeholder="Opcional: Describe el escenario lúdico de aprendizaje. Si lo dejas vacío, la IA lo generará." 
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-semibold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition resize-none shadow-2xs"
-                ></textarea>
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5">Conexiones curriculares (Ámbitos relacionados)</label>
-                <textarea 
-                  rows={2} 
-                  value={form.asignaturasConexion}
-                  onChange={(e) => setForm({...form, asignaturasConexion: e.target.value})}
-                  placeholder="- Identidad y Autonomía&#10;- Convivencia&#10;- Expresión Artística"
-                  className="w-full p-3.5 border-2 border-slate-300 rounded-2xl text-xs font-semibold text-slate-800 bg-white focus:border-[#4b4c99] outline-none transition resize-none shadow-2xs"
-                ></textarea>
+              {/* BOTONES FINALES DEL PASO 3: ANTERIOR Y GENERAR PLANIFICACIÓN */}
+              <div className="hidden sm:flex justify-between items-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasoActual(2)
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  }}
+                  className="px-6 py-3.5 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-2xl border-2 border-slate-300 transition cursor-pointer"
+                >
+                  ← Anterior
+                </button>
+                <button 
+                  type="button"
+                  onClick={generarYGuardarPlanificacion}
+                  disabled={generandoIA || cupoAgotado}
+                  style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
+                  className="px-9 py-3.5 text-white font-black text-xs rounded-2xl shadow-lg hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:cursor-not-allowed"
+                >
+                  {generandoIA ? 'Generando...' : cuposRestantesMes === 0 ? 'Cupo mensual agotado' : cuposRestantesDia === 0 ? 'Límite diario (10/10)' : 'Generar planificación'}
+                </button>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* BOTONES FINALES */}
-          <div className="flex justify-end items-center gap-3 pt-3">
-            <Link 
-              href="/docente/planificador" 
-              className="px-7 py-3.5 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-2xl border-2 border-slate-300 transition text-center shadow-2xs flex items-center justify-center"
+        </form>
+      </div>
+
+      {/* BARRA FIJA INFERIOR PARA CELULAR */}
+      <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 flex items-center gap-2.5 shadow-lg">
+        {pasoActual === 1 ? (
+          <>
+            <Link
+              href="/docente/planificador"
+              className="px-4 py-3 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl text-center shrink-0"
             >
               Cancelar
             </Link>
-            <button 
+            <button
+              type="button"
+              onClick={irASiguientePaso}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="flex-1 py-3 px-4 text-white font-black text-xs rounded-xl uppercase tracking-wider shadow-md cursor-pointer text-center"
+            >
+              Siguiente →
+            </button>
+          </>
+        ) : pasoActual === 2 ? (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setPasoActual(1)
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              className="px-4 py-3 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl text-center shrink-0 cursor-pointer"
+            >
+              ← Anterior
+            </button>
+            <button
+              type="button"
+              onClick={irASiguientePaso}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="flex-1 py-3 px-4 text-white font-black text-xs rounded-xl uppercase tracking-wider shadow-md cursor-pointer text-center"
+            >
+              Siguiente →
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setPasoActual(2)
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              className="px-4 py-3 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl text-center shrink-0 cursor-pointer"
+            >
+              ← Anterior
+            </button>
+            <button
               type="button"
               onClick={generarYGuardarPlanificacion}
               disabled={generandoIA || cupoAgotado}
               style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
-              className="px-9 py-3.5 text-white font-black text-xs rounded-2xl shadow-lg hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:cursor-not-allowed"
+              className="flex-1 py-3 px-4 text-white font-black text-xs rounded-xl uppercase tracking-wider shadow-md cursor-pointer disabled:cursor-not-allowed text-center"
             >
-              {generandoIA ? 'Generando...' : cuposRestantesMes === 0 ? 'Cupo mensual agotado' : cuposRestantesDia === 0 ? 'Límite diario (10/10)' : 'Generar planificación'}
+              {generandoIA ? 'Generando...' : cuposRestantesMes === 0 ? 'Cupo agotado' : cuposRestantesDia === 0 ? 'Límite diario' : 'Generar planificación'}
             </button>
-          </div>
-
-        </form>
+          </>
+        )}
       </div>
     </div>
   )
