@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -36,6 +37,12 @@ interface BloqueDestrezaInicial {
   actitudinalesSeleccionados: string[]
 }
 
+interface ModalMensaje {
+  titulo: string
+  texto: string
+  tipo?: 'aviso' | 'error'
+}
+
 function crearBloqueInicialVacio(id: number, competencia = ''): BloqueDestrezaInicial {
   return {
     id,
@@ -56,6 +63,7 @@ export default function PlanificadorInicialPreparatoria() {
   const searchParams = useSearchParams()
   const planId = searchParams.get('id')
 
+  const [mounted, setMounted] = useState(false)
   const [docente, setDocente] = useState<any>(null)
   const [institucion, setInstitucion] = useState<any>(null)
 
@@ -77,6 +85,9 @@ export default function PlanificadorInicialPreparatoria() {
   const [enviandoCompra, setEnviandoCompra] = useState(false)
   const [mensajeCompra, setMensajeCompra] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
   const [cuentaCopiada, setCuentaCopiada] = useState('')
+
+  // Ventana flotante para mensajes y avisos del sistema
+  const [modalMensaje, setModalMensaje] = useState<ModalMensaje | null>(null)
 
   const [gradoSeleccionado, setGradoSeleccionado] = useState('1ero Grado EGB')
   const [ambitoSeleccionado, setAmbitoSeleccionado] = useState('Currículo Integrado Preparatoria')
@@ -164,6 +175,10 @@ export default function PlanificadorInicialPreparatoria() {
   const [mensajeEstadoIA, setMensajeEstadoIA] = useState(PASOS_GENERACION_IA[0].texto)
   const intervaloProgresoRef = useRef<NodeJS.Timeout | null>(null)
 
+  const abrirMensajeFlotante = (titulo: string, texto: string, tipo: 'aviso' | 'error' = 'aviso') => {
+    setModalMensaje({ titulo, texto, tipo })
+  }
+
   const iniciarProgresoVisual = () => {
     setProgresoIA(2)
     setMensajeEstadoIA(PASOS_GENERACION_IA[0].texto)
@@ -200,6 +215,7 @@ export default function PlanificadorInicialPreparatoria() {
   }
 
   useEffect(() => {
+    setMounted(true)
     return () => {
       if (intervaloProgresoRef.current) clearInterval(intervaloProgresoRef.current)
     }
@@ -491,9 +507,16 @@ export default function PlanificadorInicialPreparatoria() {
   }
 
   const generarYGuardarPlanificacion = async () => {
+    const bloquesValidos = bloquesCompetencias.filter((b) => Boolean(b.competencia && b.competencia.trim()))
+    if (bloquesValidos.length === 0) {
+      setPasoActual(1)
+      abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
+      return
+    }
+
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
-      alert('No hay una sesión activa.')
+      abrirMensajeFlotante('Sesión no activa', 'No hay una sesión activa.', 'error')
       return
     }
 
@@ -501,7 +524,7 @@ export default function PlanificadorInicialPreparatoria() {
     const limiteMensualTotal = LIMITE_MENSUAL_BASE + extra
 
     if (dia >= LIMITE_DIARIO) {
-      alert(`Has alcanzado el límite diario de ${LIMITE_DIARIO} planificaciones por día en tu cuenta. Podrás generar más mañana.`)
+      abrirMensajeFlotante('Límite diario alcanzado', `Has alcanzado el límite diario de ${LIMITE_DIARIO} planificaciones por día en tu cuenta. Podrás generar más mañana.`)
       return
     }
 
@@ -518,8 +541,6 @@ export default function PlanificadorInicialPreparatoria() {
     const timeoutId = setTimeout(() => controller.abort(), 240000)
 
     try {
-      const bloquesValidos = bloquesCompetencias.filter((b) => Boolean(b.competencia && b.competencia.trim()))
-
       const res = await fetch('/api/generar-plan', { 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -531,7 +552,7 @@ export default function PlanificadorInicialPreparatoria() {
           grado: gradoSeleccionado,
           trimestre: form.trimestre,
           noSemanas: parseInt(form.noSemanas) || 8,
-          bloquesManuales: bloquesValidos.length > 0 ? bloquesValidos : bloquesCompetencias,
+          bloquesManuales: bloquesValidos,
           formatoImpresion: formatoImpresion
         })
       })
@@ -576,7 +597,6 @@ export default function PlanificadorInicialPreparatoria() {
 
       const paraleloSeguro = (paraleloSeleccionado || 'A').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 2) || 'A'
       const nombreAutor = `${docente?.nombres || ''} ${docente?.apellidos || ''}`.trim() || 'Docente Educamet'
-      const bloquesParaGuardar = bloquesValidos.length > 0 ? bloquesValidos : bloquesCompetencias
 
       const datosPlan = {
         docente_id: user.id,
@@ -592,8 +612,8 @@ export default function PlanificadorInicialPreparatoria() {
         titulo_sia: data.tituloSia || form.tituloSia,
         descripcion_sia: data.descripcionSia || form.descripcionSia,
         asignaturas_conexion: data.asignaturasConexion || form.asignaturasConexion,
-        competencia_especifica: bloquesParaGuardar.map(b => b.competencia).filter(Boolean).join(' | '),
-        bloques_competencias: bloquesParaGuardar,
+        competencia_especifica: bloquesValidos.map(b => b.competencia).filter(Boolean).join(' | '),
+        bloques_competencias: bloquesValidos,
         semanas: semanasGeneradas,
         compartir_comunidad: compartirComunidad
       }
@@ -630,9 +650,9 @@ export default function PlanificadorInicialPreparatoria() {
       clearTimeout(timeoutId)
       detenerProgresoVisual(false)
       if (e.name === 'AbortError') {
-        alert('La generación tardó más de lo esperado en responder. Tu cupo NO fue consumido; por favor intenta nuevamente.')
+        abrirMensajeFlotante('Tiempo de espera agotado', 'La generación tardó más de lo esperado en responder. Tu cupo NO fue consumido; por favor intenta nuevamente.', 'error')
       } else {
-        alert('Error al generar planificación: ' + e.message + ' (Tu cupo no fue consumido).')
+        abrirMensajeFlotante('Error al generar planificación', e.message + ' (Tu cupo no fue consumido).', 'error')
       }
       setGenerandoIA(false)
     }
@@ -644,6 +664,7 @@ export default function PlanificadorInicialPreparatoria() {
   const cupoAgotado = cuposRestantesDia === 0 || cuposRestantesMes === 0
   const progresoRedondeado = Math.round(progresoIA)
   const bloquesMarcados = bloquesCompetencias.filter(b => Boolean(b.competencia && b.competencia.trim()))
+  const sinCompetenciaSeleccionada = bloquesMarcados.length === 0
   const competenciasFiltradas = competenciasDisponibles.filter(comp => {
     const q = busquedaCompetencia.toLowerCase().trim()
     return !q || comp.toLowerCase().includes(q)
@@ -658,11 +679,30 @@ export default function PlanificadorInicialPreparatoria() {
     0
   )
 
+  const intentarCambiarPaso = (destino: 1 | 2 | 3) => {
+    if (destino > 1 && sinCompetenciaSeleccionada) {
+      setPasoActual(1)
+      abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
+      return
+    }
+    setPasoActual(destino)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   const irASiguientePaso = () => {
     if (pasoActual === 1) {
+      if (sinCompetenciaSeleccionada) {
+        abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
+        return
+      }
       setPasoActual(2)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } else if (pasoActual === 2) {
+      if (sinCompetenciaSeleccionada) {
+        setPasoActual(1)
+        abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
+        return
+      }
       setPasoActual(3)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
@@ -689,6 +729,50 @@ export default function PlanificadorInicialPreparatoria() {
   return (
     <div className="planificador-app bg-slate-100 min-h-screen p-3.5 sm:p-6 pb-24 sm:pb-12 font-sans relative selection:bg-[#4b4c99] selection:text-white">
       
+      {/* VENTANA FLOTANTE DE MENSAJES / AVISOS */}
+      {modalMensaje && mounted && createPortal(
+        <div
+          onClick={() => setModalMensaje(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[28px] max-w-sm w-full p-6 sm:p-7 shadow-2xl border border-slate-200 text-center space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div
+              className={`mx-auto w-12 h-12 rounded-2xl flex items-center justify-center ${
+                modalMensaje.tipo === 'error'
+                  ? 'bg-rose-50 text-[#de5860] border border-rose-200'
+                  : 'bg-indigo-50 text-[#4b4c99] border border-indigo-200'
+              }`}
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-black text-slate-950 uppercase tracking-wider">
+                {modalMensaje.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                {modalMensaje.texto}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalMensaje(null)}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="w-full py-2.5 px-5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition cursor-pointer"
+            >
+              Entendido
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* VENTANA FLOTANTE DE PROGRESO 0 % A 100 % */}
       {generandoIA && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4">
@@ -699,7 +783,7 @@ export default function PlanificadorInicialPreparatoria() {
 
             <div className="space-y-1.5">
               <h3 className="font-black text-slate-900 text-sm uppercase tracking-wider">
-                Diseñando Experiencia de Aprendizaje Infantil
+                Construyendo Planificación Microcurricular
               </h3>
               <p className="text-xs text-[#4b4c99] font-bold min-h-[1.25rem] transition-all duration-300">
                 {mensajeEstadoIA}
@@ -1022,7 +1106,7 @@ export default function PlanificadorInicialPreparatoria() {
                 <button
                   key={p.num}
                   type="button"
-                  onClick={() => setPasoActual(p.num)}
+                  onClick={() => intentarCambiarPaso(p.num)}
                   className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
                     activo
                       ? 'bg-indigo-50/80 border-[#4b4c99] text-slate-950'
@@ -1272,87 +1356,81 @@ export default function PlanificadorInicialPreparatoria() {
               
               {mostrarIndicadoresManuales && (
                 <div className="p-4 sm:p-6 bg-slate-50 rounded-2xl text-xs space-y-6 border border-slate-200">
-                  {bloquesMarcados.length === 0 ? (
-                    <p className="text-xs text-slate-500 font-semibold text-center py-5 bg-white rounded-xl border border-slate-200">
-                      Marca una o más destrezas en el Paso 1 para mostrar sus indicadores y saberes.
-                    </p>
-                  ) : (
-                    bloquesMarcados.map((bloque, bIndex) => (
-                      <div key={bloque.id} className="space-y-4 p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200">
-                        <h5 className="font-bold text-indigo-950 text-xs leading-relaxed">
-                          <span className="uppercase text-[10px] font-black text-indigo-700 block mb-0.5">
-                            Destreza #{bIndex + 1}
-                          </span>
-                          {bloque.competencia}
-                        </h5>
+                  {bloquesMarcados.map((bloque, bIndex) => (
+                    <div key={bloque.id} className="space-y-4 p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200">
+                      <h5 className="font-bold text-indigo-950 text-xs leading-relaxed">
+                        <span className="uppercase text-[10px] font-black text-indigo-700 block mb-0.5">
+                          Destreza #{bIndex + 1}
+                        </span>
+                        {bloque.competencia}
+                      </h5>
 
-                        <div className="space-y-2">
-                          <span className="font-bold text-slate-700 block uppercase text-[10px]">Indicadores de Evaluación:</span>
-                          {bloque.indicadoresDisponibles.length === 0 ? (
-                            <p className="text-[11px] text-slate-400 italic">Sin indicadores específicos registrados para esta destreza.</p>
-                          ) : (
-                            bloque.indicadoresDisponibles.map((ind, i) => (
-                              <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                                <input 
-                                  type="checkbox" 
-                                  checked={bloque.indicadoresSeleccionados.includes(ind)}
-                                  onChange={() => toggleSeleccion(bloque.id, 'indicadoresSeleccionados', ind)}
-                                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
-                                />
-                                <span className="text-slate-800 font-medium leading-relaxed">{ind}</span>
-                              </label>
-                            ))
-                          )}
-                        </div>
-
-                        <div className="space-y-2">
-                          <span className="font-bold text-amber-700 block uppercase text-[10px]">Saberes Declarativos:</span>
-                          {bloque.declarativosDisponibles.map((sab, i) => (
+                      <div className="space-y-2">
+                        <span className="font-bold text-slate-700 block uppercase text-[10px]">Indicadores de Evaluación:</span>
+                        {bloque.indicadoresDisponibles.length === 0 ? (
+                          <p className="text-[11px] text-slate-400 italic">Sin indicadores específicos registrados para esta destreza.</p>
+                        ) : (
+                          bloque.indicadoresDisponibles.map((ind, i) => (
                             <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
                               <input 
                                 type="checkbox" 
-                                checked={bloque.declarativosSeleccionados.includes(sab)}
-                                onChange={() => toggleSeleccion(bloque.id, 'declarativosSeleccionados', sab)}
-                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 cursor-pointer shrink-0"
+                                checked={bloque.indicadoresSeleccionados.includes(ind)}
+                                onChange={() => toggleSeleccion(bloque.id, 'indicadoresSeleccionados', ind)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
                               />
-                              <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                              <span className="text-slate-800 font-medium leading-relaxed">{ind}</span>
                             </label>
-                          ))}
-                        </div>
-
-                        <div className="space-y-2">
-                          <span className="font-bold text-teal-700 block uppercase text-[10px]">Saberes Procedimentales:</span>
-                          {bloque.procedimentalesDisponibles.map((sab, i) => (
-                            <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                              <input 
-                                type="checkbox" 
-                                checked={bloque.procedimentalesSeleccionados.includes(sab)}
-                                onChange={() => toggleSeleccion(bloque.id, 'procedimentalesSeleccionados', sab)}
-                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-600 cursor-pointer shrink-0"
-                              />
-                              <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
-                            </label>
-                          ))}
-                        </div>
-
-                        <div className="space-y-2">
-                          <span className="font-bold text-rose-700 block uppercase text-[10px]">Saberes Actitudinales:</span>
-                          {bloque.actitudinalesDisponibles.map((sab, i) => (
-                            <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
-                              <input 
-                                type="checkbox" 
-                                checked={bloque.actitudinalesSeleccionados.includes(sab)}
-                                onChange={() => toggleSeleccion(bloque.id, 'actitudinalesSeleccionados', sab)}
-                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 cursor-pointer shrink-0"
-                              />
-                              <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
-                            </label>
-                          ))}
-                        </div>
-
+                          ))
+                        )}
                       </div>
-                    ))
-                  )}
+
+                      <div className="space-y-2">
+                        <span className="font-bold text-amber-700 block uppercase text-[10px]">Saberes Declarativos:</span>
+                        {bloque.declarativosDisponibles.map((sab, i) => (
+                          <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                            <input 
+                              type="checkbox" 
+                              checked={bloque.declarativosSeleccionados.includes(sab)}
+                              onChange={() => toggleSeleccion(bloque.id, 'declarativosSeleccionados', sab)}
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 cursor-pointer shrink-0"
+                            />
+                            <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      <div className="space-y-2">
+                        <span className="font-bold text-teal-700 block uppercase text-[10px]">Saberes Procedimentales:</span>
+                        {bloque.procedimentalesDisponibles.map((sab, i) => (
+                          <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                            <input 
+                              type="checkbox" 
+                              checked={bloque.procedimentalesSeleccionados.includes(sab)}
+                              onChange={() => toggleSeleccion(bloque.id, 'procedimentalesSeleccionados', sab)}
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-600 cursor-pointer shrink-0"
+                            />
+                            <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      <div className="space-y-2">
+                        <span className="font-bold text-rose-700 block uppercase text-[10px]">Saberes Actitudinales:</span>
+                        {bloque.actitudinalesDisponibles.map((sab, i) => (
+                          <label key={i} className="flex items-start gap-2.5 p-2.5 bg-slate-50/70 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-100 transition">
+                            <input 
+                              type="checkbox" 
+                              checked={bloque.actitudinalesSeleccionados.includes(sab)}
+                              onChange={() => toggleSeleccion(bloque.id, 'actitudinalesSeleccionados', sab)}
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 cursor-pointer shrink-0"
+                            />
+                            <span className="text-slate-800 font-medium leading-relaxed">{sab}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -1410,10 +1488,10 @@ export default function PlanificadorInicialPreparatoria() {
                   </div>
                   <div className="bg-white p-3 rounded-xl border border-slate-200">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Destrezas / bloques</span>
-                    <span className="font-black text-[#4b4c99]">
+                    <span className={`font-black ${bloquesMarcados.length > 0 ? 'text-[#4b4c99]' : 'text-rose-600'}`}>
                       {bloquesMarcados.length > 0
                         ? `${bloquesMarcados.length} ${bloquesMarcados.length === 1 ? 'destreza configurada' : 'destrezas configuradas'}`
-                        : 'IA seleccionará destrezas del ámbito'}
+                        : 'Falta seleccionar destreza (Paso 1)'}
                     </span>
                   </div>
                   <div className="bg-white p-3 rounded-xl border border-slate-200">
@@ -1597,6 +1675,50 @@ export default function PlanificadorInicialPreparatoria() {
 
         </form>
       </div>
+
+      {/* VENTANA FLOTANTE DE MENSAJES / AVISOS */}
+      {modalMensaje && mounted && createPortal(
+        <div
+          onClick={() => setModalMensaje(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[28px] max-w-sm w-full p-6 sm:p-7 shadow-2xl border border-slate-200 text-center space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div
+              className={`mx-auto w-12 h-12 rounded-2xl flex items-center justify-center ${
+                modalMensaje.tipo === 'error'
+                  ? 'bg-rose-50 text-[#de5860] border border-rose-200'
+                  : 'bg-indigo-50 text-[#4b4c99] border border-indigo-200'
+              }`}
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-black text-slate-950 uppercase tracking-wider">
+                {modalMensaje.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                {modalMensaje.texto}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalMensaje(null)}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="w-full py-2.5 px-5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition cursor-pointer"
+            >
+              Entendido
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* BARRA FIJA INFERIOR PARA CELULAR */}
       <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 flex items-center gap-2.5 shadow-lg">

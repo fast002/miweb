@@ -17,6 +17,12 @@ interface MatrizCurricularItem {
   actitudinales_disponibles: string[]
 }
 
+interface ModalMensaje {
+  titulo: string
+  texto: string
+  tipo?: 'aviso' | 'error'
+}
+
 // Comparador estricto segmento por segmento para códigos curriculares (CE.CN.4.1 -> CE.CN.4.2 -> CE.CN.4.3)
 function compararCodigosCurriculares(a: string, b: string): number {
   const limpiar = (s: string) =>
@@ -130,6 +136,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
   const [proyectoListo, setProyectoListo] = useState(false)
   const [rellenandoIa, setRellenandoIa] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
+  const [modalMensaje, setModalMensaje] = useState<ModalMensaje | null>(null)
   const [mounted, setMounted] = useState(false)
 
   // Paso guiado activo (1, 2 o 3)
@@ -200,6 +207,10 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
   // 5. Compartir en el Banco Colaborativo de Educamet
   const [compartirComunidad, setCompartirComunidad] = useState<boolean>(true)
+
+  const abrirMensajeFlotante = (titulo: string, texto: string, tipo: 'aviso' | 'error' = 'aviso') => {
+    setModalMensaje({ titulo, texto, tipo })
+  }
 
   useEffect(() => {
     setMounted(true)
@@ -588,23 +599,26 @@ export default function NuevoProyectoInterdisciplinarPage() {
 
     if (seleccionadasIds.length < 2 || materiasInvolucradas.length < 2) {
       setPasoActual(2)
-      setMensaje({
-        tipo: 'error',
-        texto: 'Un proyecto interdisciplinar requiere evaluar al menos 2 competencias provenientes de diferentes materias.'
-      })
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      abrirMensajeFlotante(
+        'Articulación incompleta',
+        'Selecciona al menos 2 competencias de diferentes materias para generar el proyecto interdisciplinar.',
+        'error'
+      )
       return
     }
 
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
-      alert('No hay una sesión activa de docente.')
+      abrirMensajeFlotante('Sesión no activa', 'No hay una sesión activa de docente.', 'error')
       return
     }
 
     const totalHoy = await consultarConteoProyectosHoy(user.id)
     if (totalHoy >= LIMITE_DIARIO) {
-      alert(`⚠️ Has alcanzado el límite diario permitido (${LIMITE_DIARIO} proyectos por día).\n\nPodrás generar nuevos proyectos a partir de mañana.`)
+      abrirMensajeFlotante(
+        'Límite diario alcanzado',
+        `Has alcanzado el límite diario permitido (${LIMITE_DIARIO} proyectos por día). Podrás generar nuevos proyectos a partir de mañana.`
+      )
       return
     }
 
@@ -674,7 +688,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
     } catch (err: any) {
       setGenerando(false)
       setProyectoListo(false)
-      setMensaje({ tipo: 'error', texto: err.message || 'Error al procesar la planificación.' })
+      abrirMensajeFlotante('Error al generar proyecto', err.message || 'Error al procesar la planificación.', 'error')
     }
   }
 
@@ -694,11 +708,30 @@ export default function NuevoProyectoInterdisciplinarPage() {
   const cumpleMinimoInterdisciplinar = seleccionadasIds.length >= 2 && materiasInvolucradas.length >= 2
   const puedeGenerar = !generando && !cupoAgotado && cumpleMinimoInterdisciplinar
 
+  // Verifica que el docente haya llenado todos los datos del Paso 1 antes de avanzar
+  const validarPaso1 = (): string | null => {
+    if (!paralelo.trim() || !numeroSemanas || Number(numeroSemanas) < 1) {
+      return 'Completa el paralelo y la duración en semanas para continuar al siguiente paso.'
+    }
+    if (
+      !titulo.trim() ||
+      !situacionAprendizaje.trim() ||
+      !desafio.trim() ||
+      !producto.trim()
+    ) {
+      return 'Completa todos los campos de la estructura del proyecto (nombre, situación de aprendizaje, desafío y producto final) para continuar al siguiente paso.'
+    }
+    return null
+  }
+
+  const paso1Completo = validarPaso1() === null
+
   const irASiguientePaso = () => {
     setMensaje(null)
     if (pasoActual === 1) {
-      if (!titulo.trim()) {
-        alert('Ingresa al menos el nombre del proyecto interdisciplinar antes de continuar.')
+      const errorPaso1 = validarPaso1()
+      if (errorPaso1) {
+        abrirMensajeFlotante('Datos incompletos', errorPaso1)
         return
       }
       setPasoActual(2)
@@ -707,6 +740,19 @@ export default function NuevoProyectoInterdisciplinarPage() {
       setPasoActual(3)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
+  }
+
+  const intentarCambiarPaso = (destino: 1 | 2 | 3) => {
+    if (destino > 1 && !paso1Completo) {
+      setPasoActual(1)
+      abrirMensajeFlotante(
+        'Datos incompletos',
+        validarPaso1() || 'Completa todos los datos del Paso 1 para continuar al siguiente paso.'
+      )
+      return
+    }
+    setPasoActual(destino)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const pasosGuia = [
@@ -730,6 +776,50 @@ export default function NuevoProyectoInterdisciplinarPage() {
   return (
     <div className="space-y-4 sm:space-y-6 pb-24 sm:pb-16 font-sans selection:bg-[#4b4c99] selection:text-white max-w-6xl mx-auto px-0.5 sm:px-0">
       
+      {/* VENTANA FLOTANTE DE MENSAJES / AVISOS */}
+      {modalMensaje && mounted && createPortal(
+        <div
+          onClick={() => setModalMensaje(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[28px] max-w-sm w-full p-6 sm:p-7 shadow-2xl border border-slate-200 text-center space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div
+              className={`mx-auto w-12 h-12 rounded-2xl flex items-center justify-center ${
+                modalMensaje.tipo === 'error'
+                  ? 'bg-rose-50 text-[#de5860] border border-rose-200'
+                  : 'bg-indigo-50 text-[#4b4c99] border border-indigo-200'
+              }`}
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-black text-slate-950 uppercase tracking-wider">
+                {modalMensaje.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                {modalMensaje.texto}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalMensaje(null)}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="w-full py-2.5 px-5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition cursor-pointer"
+            >
+              Entendido
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* MODAL FLOTANTE DE GENERACIÓN */}
       {generando && mounted && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 transition-all duration-300">
@@ -846,7 +936,7 @@ export default function NuevoProyectoInterdisciplinarPage() {
               <button
                 key={p.num}
                 type="button"
-                onClick={() => setPasoActual(p.num)}
+                onClick={() => intentarCambiarPaso(p.num)}
                 className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
                   activo
                     ? 'bg-indigo-50/80 border-[#4b4c99] text-slate-950'
@@ -1559,6 +1649,50 @@ export default function NuevoProyectoInterdisciplinarPage() {
         )}
 
       </form>
+
+      {/* VENTANA FLOTANTE DE MENSAJES / AVISOS */}
+      {modalMensaje && mounted && createPortal(
+        <div
+          onClick={() => setModalMensaje(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[28px] max-w-sm w-full p-6 sm:p-7 shadow-2xl border border-slate-200 text-center space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div
+              className={`mx-auto w-12 h-12 rounded-2xl flex items-center justify-center ${
+                modalMensaje.tipo === 'error'
+                  ? 'bg-rose-50 text-[#de5860] border border-rose-200'
+                  : 'bg-indigo-50 text-[#4b4c99] border border-indigo-200'
+              }`}
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-black text-slate-950 uppercase tracking-wider">
+                {modalMensaje.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                {modalMensaje.texto}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalMensaje(null)}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="w-full py-2.5 px-5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition cursor-pointer"
+            >
+              Entendido
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* BARRA FIJA INFERIOR PARA CELULAR */}
       <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 flex items-center gap-2.5 shadow-lg">

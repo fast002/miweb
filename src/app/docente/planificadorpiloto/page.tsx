@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -36,6 +37,12 @@ interface BloqueCompetencia {
   actitudinalesSeleccionados: string[]
 }
 
+interface ModalMensaje {
+  titulo: string
+  texto: string
+  tipo?: 'aviso' | 'error'
+}
+
 function crearBloqueVacio(id: number, competencia = ''): BloqueCompetencia {
   return {
     id,
@@ -56,6 +63,7 @@ export default function PlanificadorPilotoNuevoPage() {
   const searchParams = useSearchParams()
   const planId = searchParams.get('id')
 
+  const [mounted, setMounted] = useState(false)
   const [docente, setDocente] = useState<any>(null)
   const [institucion, setInstitucion] = useState<any>(null)
 
@@ -75,6 +83,9 @@ export default function PlanificadorPilotoNuevoPage() {
   const [enviandoCompra, setEnviandoCompra] = useState(false)
   const [mensajeCompra, setMensajeCompra] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
   const [cuentaCopiada, setCuentaCopiada] = useState('')
+
+  // Ventana flotante para mensajes y avisos del sistema
+  const [modalMensaje, setModalMensaje] = useState<ModalMensaje | null>(null)
 
   const añosPorSubnivel: Record<string, string[]> = {
     'Básica Elemental': ['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'],
@@ -144,6 +155,10 @@ export default function PlanificadorPilotoNuevoPage() {
   const [mensajeEstadoIA, setMensajeEstadoIA] = useState(PASOS_GENERACION_IA[0].texto)
   const intervaloProgresoRef = useRef<NodeJS.Timeout | null>(null)
 
+  const abrirMensajeFlotante = (titulo: string, texto: string, tipo: 'aviso' | 'error' = 'aviso') => {
+    setModalMensaje({ titulo, texto, tipo })
+  }
+
   const iniciarProgresoVisual = () => {
     setProgresoIA(2)
     setMensajeEstadoIA(PASOS_GENERACION_IA[0].texto)
@@ -180,6 +195,7 @@ export default function PlanificadorPilotoNuevoPage() {
   }
 
   useEffect(() => {
+    setMounted(true)
     return () => {
       if (intervaloProgresoRef.current) clearInterval(intervaloProgresoRef.current)
     }
@@ -488,13 +504,13 @@ export default function PlanificadorPilotoNuevoPage() {
     const bloquesValidos = bloquesCompetencias.filter((b) => Boolean(b.competencia && b.competencia.trim()))
     if (bloquesValidos.length === 0) {
       setPasoActual(1)
-      alert('Paso 1: Por favor selecciona al menos una competencia específica antes de generar la planificación.')
+      abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
       return
     }
 
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
-      alert('No hay una sesión activa de docente.')
+      abrirMensajeFlotante('Sesión no activa', 'No hay una sesión activa de docente.', 'error')
       return
     }
 
@@ -502,7 +518,7 @@ export default function PlanificadorPilotoNuevoPage() {
     const limiteMensualTotal = LIMITE_MENSUAL_BASE + extra
 
     if (dia >= LIMITE_DIARIO) {
-      alert(`Has alcanzado el límite diario de ${LIMITE_DIARIO} planificaciones por día. Podrás generar más mañana.`)
+      abrirMensajeFlotante('Límite diario alcanzado', `Has alcanzado el límite diario de ${LIMITE_DIARIO} planificaciones por día. Podrás generar más mañana.`)
       return
     }
 
@@ -623,9 +639,9 @@ export default function PlanificadorPilotoNuevoPage() {
       clearTimeout(timeoutId)
       detenerProgresoVisual(false)
       if (e.name === 'AbortError') {
-        alert('La generación tardó más de lo esperado en responder. Tu cupo NO fue consumido; por favor intenta nuevamente.')
+        abrirMensajeFlotante('Tiempo de espera agotado', 'La generación tardó más de lo esperado en responder. Tu cupo NO fue consumido; por favor intenta nuevamente.', 'error')
       } else {
-        alert('Error al generar planificación: ' + e.message + ' (Tu cupo no fue consumido).')
+        abrirMensajeFlotante('Error al generar planificación', e.message + ' (Tu cupo no fue consumido).', 'error')
       }
       setGenerandoIA(false)
     }
@@ -639,6 +655,7 @@ export default function PlanificadorPilotoNuevoPage() {
 
   const bloquesMarcados = bloquesCompetencias.filter(b => Boolean(b.competencia && b.competencia.trim()))
   const cantidadCompetenciasSeleccionadas = bloquesMarcados.length
+  const sinCompetenciaSeleccionada = cantidadCompetenciasSeleccionadas === 0
 
   const competenciasFiltradas = competenciasDisponibles.filter(comp => {
     const q = busquedaCompetencia.toLowerCase().trim()
@@ -679,15 +696,30 @@ export default function PlanificadorPilotoNuevoPage() {
     },
   ]
 
+  const intentarCambiarPaso = (destino: 1 | 2 | 3) => {
+    if (destino > 1 && sinCompetenciaSeleccionada) {
+      setPasoActual(1)
+      abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
+      return
+    }
+    setPasoActual(destino)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   const irASiguientePaso = () => {
     if (pasoActual === 1) {
-      if (cantidadCompetenciasSeleccionadas === 0) {
-        alert('Selecciona al menos una competencia antes de pasar al Paso 2.')
+      if (sinCompetenciaSeleccionada) {
+        abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
         return
       }
       setPasoActual(2)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } else if (pasoActual === 2) {
+      if (sinCompetenciaSeleccionada) {
+        setPasoActual(1)
+        abrirMensajeFlotante('Aviso', 'Selecciona al menos una competencias para continuar al siguiente paso.')
+        return
+      }
       setPasoActual(3)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
@@ -696,6 +728,50 @@ export default function PlanificadorPilotoNuevoPage() {
   return (
     <div className="planificador-app bg-slate-100 min-h-screen p-3.5 sm:p-6 pb-24 sm:pb-12 font-sans relative selection:bg-[#4b4c99] selection:text-white">
       
+      {/* VENTANA FLOTANTE DE MENSAJES / AVISOS */}
+      {modalMensaje && mounted && createPortal(
+        <div
+          onClick={() => setModalMensaje(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[28px] max-w-sm w-full p-6 sm:p-7 shadow-2xl border border-slate-200 text-center space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div
+              className={`mx-auto w-12 h-12 rounded-2xl flex items-center justify-center ${
+                modalMensaje.tipo === 'error'
+                  ? 'bg-rose-50 text-[#de5860] border border-rose-200'
+                  : 'bg-indigo-50 text-[#4b4c99] border border-indigo-200'
+              }`}
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-black text-slate-950 uppercase tracking-wider">
+                {modalMensaje.titulo}
+              </h3>
+              <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                {modalMensaje.texto}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalMensaje(null)}
+              style={{ backgroundColor: '#4b4c99' }}
+              className="w-full py-2.5 px-5 rounded-xl text-white font-black text-xs uppercase tracking-wider hover:opacity-95 transition cursor-pointer"
+            >
+              Entendido
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* VENTANA FLOTANTE DE PROGRESO 0 % A 100 % */}
       {generandoIA && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4">
@@ -1026,14 +1102,17 @@ export default function PlanificadorPilotoNuevoPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100">
             {pasosGuia.map((p) => {
               const activo = pasoActual === p.num
+              const bloqueado = p.num > 1 && sinCompetenciaSeleccionada
               return (
                 <button
                   key={p.num}
                   type="button"
-                  onClick={() => setPasoActual(p.num)}
-                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                  onClick={() => intentarCambiarPaso(p.num)}
+                  className={`p-3 rounded-2xl border-2 text-left transition flex items-center justify-between gap-2 cursor-pointer ${
                     activo
                       ? 'bg-indigo-50/80 border-[#4b4c99] text-slate-950'
+                      : bloqueado
+                      ? 'bg-slate-50/80 border-slate-200 text-slate-500 hover:border-slate-300'
                       : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300'
                   }`}
                 >
@@ -1693,7 +1772,7 @@ export default function PlanificadorPilotoNuevoPage() {
                   onClick={generarYGuardarPlanificacion}
                   disabled={generandoIA || cupoAgotado}
                   style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
-                  className="px-9 py-3.5 text-white font-black text-xs rounded-2xl shadow-lg hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:cursor-not-allowed"
+                  className="px-9 py-3.5 text-white font-black text-xs rounded-2xl shadow-lg hover:opacity-95 transition active:scale-[0.98] uppercase tracking-wider cursor-pointer border-0 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {generandoIA ? 'Generando...' : cuposRestantesMes === 0 ? 'Cupo mensual agotado' : cuposRestantesDia === 0 ? 'Límite diario (10/10)' : 'Generar planificación'}
                 </button>
@@ -1761,7 +1840,7 @@ export default function PlanificadorPilotoNuevoPage() {
               onClick={generarYGuardarPlanificacion}
               disabled={generandoIA || cupoAgotado}
               style={{ backgroundColor: cupoAgotado ? '#94a3b8' : '#4b4c99' }}
-              className="flex-1 py-3 px-4 text-white font-black text-xs rounded-xl uppercase tracking-wider shadow-md cursor-pointer disabled:cursor-not-allowed text-center"
+              className="flex-1 py-3 px-4 text-white font-black text-xs rounded-xl uppercase tracking-wider shadow-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed text-center"
             >
               {generandoIA ? 'Generando...' : cuposRestantesMes === 0 ? 'Cupo agotado' : cuposRestantesDia === 0 ? 'Límite diario' : 'Generar planificación'}
             </button>
