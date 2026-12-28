@@ -5,70 +5,159 @@ import { supabase } from '@/lib/supabase'
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
-const deepseek = new OpenAI({ 
+const deepseek = new OpenAI({
   apiKey: process.env.DEEPSEEK_API_KEY || '',
   baseURL: 'https://api.deepseek.com',
-  timeout: 110000
-});
+  timeout: 110000,
+})
 
 const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY || ''
-});
+  apiKey: process.env.OPENAI_API_KEY || '',
+})
+
+function parsearJsonSeguro(rawText: string): any {
+  const limpio = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim()
+
+  try {
+    return JSON.parse(limpio)
+  } catch {
+    let reparado = limpio
+    let enString = false
+    let escape = false
+    const pila: string[] = []
+
+    for (let i = 0; i < reparado.length; i++) {
+      const ch = reparado[i]
+      if (escape) {
+        escape = false
+        continue
+      }
+      if (ch === '\\' && enString) {
+        escape = true
+        continue
+      }
+      if (ch === '"') {
+        enString = !enString
+        continue
+      }
+      if (!enString) {
+        if (ch === '{') pila.push('}')
+        else if (ch === '[') pila.push(']')
+        else if (ch === '}' || ch === ']') pila.pop()
+      }
+    }
+
+    // Si quedó un escape colgado al final de una cadena truncada
+    if (enString && reparado.endsWith('\\')) {
+      reparado = reparado.slice(0, -1)
+    }
+
+    if (enString) reparado += '"'
+    while (pila.length > 0) {
+      reparado += pila.pop()
+    }
+
+    // Limpiar comas colgantes antes de cerrar llaves/corchetes
+    reparado = reparado.replace(/,\s*([\]}])/g, '$1')
+
+    return JSON.parse(reparado)
+  }
+}
+
+async function ejecutarProveedor(
+  cliente: OpenAI,
+  model: string,
+  messages: OpenAI.Chat.ChatCompletionMessageParam[],
+  maxTokens: number
+): Promise<{ contenido: string; truncado: boolean }> {
+  const completion = await cliente.chat.completions.create({
+    model,
+    messages,
+    response_format: { type: 'json_object' },
+    temperature: 0.3,
+    max_tokens: maxTokens,
+  })
+
+  const choice = completion.choices?.[0]
+  const contenido = choice?.message?.content || ''
+  const truncado = choice?.finish_reason === 'length'
+  return { contenido, truncado }
+}
 
 async function generarConIA(promptText: string, maxTokens = 9500): Promise<string> {
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     {
-      role: "system",
-      content: "Actúa como un Diseñador Curricular Senior y Especialista en Metodologías Activas (ABP), Ciclo ERCA y Diseño Universal para el Aprendizaje (DUA) del Ministerio de Educación de Ecuador. Tu misión es generar planificaciones microcurriculares de altísima calidad pedagógica, estrictamente contextualizadas y libres de repeticiones o clichés genéricos. En las sugerencias de inicio, incorpora regularmente dinámicas lúdicas de activación (pausas activas, retos mentales, acertijos o dinámicas vivenciales). REGLA DE FORMATO OBLIGATORIA PARA LAS ACTIVIDADES: Utiliza exclusivamente viñetas con guiones (-) para enlistar las actividades y pasos pedagógicos; jamás utilices numeración (1, 2, 3...) ni subtítulos clasificatorios internos. En cuanto al Diseño Universal para el Aprendizaje (DUA), incluye al inicio de las líneas los códigos correspondientes (por ejemplo [DUA-1.1], [DUA-6.4], [DUA-8.3]) para su renderizado visual. REGLA DE EVALUACIÓN: Varía obligatoriamente las técnicas e instrumentos de evaluación en cada semana combinando técnicas complementarias (Análisis de desempeño, Coevaluación, Pruebas de ejecución, Portafolio, Diálogo reflexivo) con instrumentos idóneos (Escala descriptiva, Rúbrica sintética, Rúbrica analítica, Registro anecdótico). PROHIBIDO usar frases vacías como 'Analizar el desafío...'. No cites códigos de Criterios (CE.) dentro de las actividades de aula; describe la acción real y empírica del estudiante. Responde ÚNICAMENTE en JSON válido sin bloques markdown ni texto introductorio."
+      role: 'system',
+      content:
+        "Actúa como un Diseñador Curricular Senior y Especialista en Metodologías Activas (ABP), Ciclo ERCA y Diseño Universal para el Aprendizaje (DUA) del Ministerio de Educación de Ecuador. Tu misión es generar planificaciones microcurriculares de altísima calidad pedagógica, estrictamente contextualizadas y libres de repeticiones o clichés genéricos. En las sugerencias de inicio, incorpora regularmente dinámicas lúdicas de activación (pausas activas, retos mentales, acertijos o dinámicas vivenciales). REGLA DE FORMATO OBLIGATORIA PARA LAS ACTIVIDADES: Utiliza exclusivamente viñetas con guiones (-) para enlistar las actividades y pasos pedagógicos; jamás utilices numeración (1, 2, 3...) ni subtítulos clasificatorios internos. En cuanto al Diseño Universal para el Aprendizaje (DUA), incluye al inicio de las líneas los códigos correspondientes (por ejemplo [DUA-1.1], [DUA-6.4], [DUA-8.3]) para su renderizado visual. REGLA DE EVALUACIÓN: Varía obligatoriamente las técnicas e instrumentos de evaluación en cada semana combinando técnicas complementarias (Análisis de desempeño, Coevaluación, Pruebas de ejecución, Portafolio, Diálogo reflexivo) con instrumentos idóneos (Escala descriptiva, Rúbrica sintética, Rúbrica analítica, Registro anecdótico). PROHIBIDO usar frases vacías como 'Analizar el desafío...'. No cites códigos de Criterios (CE.) dentro de las actividades de aula; describe la acción real y empírica del estudiante. Responde ÚNICAMENTE en JSON válido sin bloques markdown ni texto introductorio.",
     },
     {
-      role: "user",
-      content: promptText
-    }
-  ];
+      role: 'user',
+      content: promptText,
+    },
+  ]
+
+  let ultimoError: any = null
 
   if (process.env.DEEPSEEK_API_KEY) {
+    const limiteDeepSeek = Math.min(maxTokens, 8192)
     try {
-      console.log('Solicitando generación pedagógica con DeepSeek...');
-      const completion = await deepseek.chat.completions.create({
-        model: "deepseek-chat",
+      console.log('Solicitando generación pedagógica con DeepSeek...')
+      const { contenido, truncado } = await ejecutarProveedor(
+        deepseek,
+        'deepseek-chat',
         messages,
-        response_format: { type: "json_object" },
-        temperature: 0.3,
-        max_tokens: maxTokens,
-      });
-
-      const contenido = completion.choices[0]?.message?.content;
-      if (contenido && contenido.trim() !== '') {
-        return contenido;
+        limiteDeepSeek
+      )
+      if (contenido.trim() !== '') {
+        if (truncado) {
+          console.warn('DeepSeek truncó la salida por max_tokens (finish_reason=length); intentando reparar JSON...')
+        }
+        try {
+          parsearJsonSeguro(contenido)
+          return contenido
+        } catch (parseErr) {
+          ultimoError = parseErr
+          console.warn('JSON de DeepSeek incompleto tras reparación; conmutando a OpenAI Backup...')
+        }
       }
     } catch (error: any) {
-      console.warn(`DeepSeek falló (${error.message}). Conmutando a OpenAI Backup...`);
+      ultimoError = error
+      console.warn(`DeepSeek falló (${error.message}). Conmutando a OpenAI Backup...`)
     }
   }
 
   if (process.env.OPENAI_API_KEY) {
+    const limiteOpenAI = Math.max(maxTokens, 12000)
     try {
-      console.log('Ejecutando con OpenAI Backup (gpt-4o-mini)...');
-      const completion = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+      console.log('Ejecutando con OpenAI Backup (gpt-4o-mini)...')
+      const { contenido, truncado } = await ejecutarProveedor(
+        openai,
+        'gpt-4o-mini',
         messages,
-        response_format: { type: "json_object" },
-        temperature: 0.3,
-        max_tokens: maxTokens,
-      });
-
-      const contenido = completion.choices[0]?.message?.content;
-      if (contenido && contenido.trim() !== '') {
-        return contenido;
+        limiteOpenAI
+      )
+      if (contenido.trim() !== '') {
+        if (truncado) {
+          console.warn('OpenAI truncó la salida por max_tokens; intentando reparar JSON...')
+        }
+        return contenido
       }
     } catch (openaiError: any) {
-      console.error('Error en OpenAI Backup:', openaiError);
-      throw new Error(`Error en OpenAI: ${openaiError.message}`);
+      console.error('Error en OpenAI Backup:', openaiError)
+      throw new Error(`Error en OpenAI: ${openaiError.message}`)
     }
   }
 
-  throw new Error('No se pudo conectar con ningún proveedor de IA.');
+  if (ultimoError) {
+    throw new Error(`No se pudo obtener un JSON completo de IA: ${ultimoError.message || ultimoError}`)
+  }
+
+  throw new Error('No se pudo conectar con ningún proveedor de IA.')
 }
 
 function limpiarCodigoCurricular(texto: string): string {
@@ -99,7 +188,7 @@ function normalizarCriterioRubrica(crit: any, nombreMateria: string, numeroCrite
     destacado: String(txtDestacado).trim() || `Demuestra dominio sobresaliente y riguroso en ${cDesc}, aplicando los procedimientos sin errores en el producto final. (4 pts)`,
     esperado: String(txtEsperado).trim() || `Demuestra un logro satisfactorio en ${cDesc}, cumpliendo con los estándares requeridos con mínimas imprecisiones. (3 pts)`,
     proceso: String(txtProceso).trim() || `Demuestra comprensión y ejecución parcial en ${cDesc}; requiere afianzar procedimientos clave en sus evidencias. (2 pts)`,
-    apoyo: String(txtApoyo).trim() || `Evidencia dificultades significativas en ${cDesc}; requiere acompañamiento pedagógico directo para alcanzar el estándar. (1 pt)`
+    apoyo: String(txtApoyo).trim() || `Evidencia dificultades significativas en ${cDesc}; requiere acompañamiento pedagógico directo para alcanzar el estándar. (1 pt)`,
   }
 }
 
@@ -116,23 +205,23 @@ function normalizarRubricasDisciplinas(
       (r: any) => (r.asignatura || '').toUpperCase().trim() === m.toUpperCase().trim()
     )
     const d = desgloseSeguro.find(item => item.asignatura.toUpperCase() === m.toUpperCase())
-    const indLimpio = Array.isArray(d?.indicadores) && d.indicadores.length > 0 
-      ? limpiarCodigoCurricular(d.indicadores[0]) 
+    const indLimpio = Array.isArray(d?.indicadores) && d.indicadores.length > 0
+      ? limpiarCodigoCurricular(d.indicadores[0])
       : `Indicador de evaluación oficial de ${m}`
 
     if (encontrada && Array.isArray(encontrada.criterios) && encontrada.criterios.length >= 4) {
       return {
         asignatura: m,
         indicador: encontrada.indicador || indLimpio,
-        formula: "Calificación disciplinar = (puntaje obtenido ÷ 16) × 10",
-        criterios: encontrada.criterios.map((c: any, idx: number) => normalizarCriterioRubrica(c, m, idx + 1))
+        formula: 'Calificación disciplinar = (puntaje obtenido ÷ 16) × 10',
+        criterios: encontrada.criterios.map((c: any, idx: number) => normalizarCriterioRubrica(c, m, idx + 1)),
       }
     }
 
     return {
       asignatura: m,
       indicador: indLimpio,
-      formula: "Calificación disciplinar = (puntaje obtenido ÷ 16) × 10",
+      formula: 'Calificación disciplinar = (puntaje obtenido ÷ 16) × 10',
       criterios: construirRubricaDisciplinarEspecifica(
         m,
         d?.indicadores || [],
@@ -140,25 +229,25 @@ function normalizarRubricasDisciplinas(
         d?.procedimentales || [],
         d?.actitudinales || [],
         productoNombre
-      ).map((c: any, idx: number) => normalizarCriterioRubrica(c, m, idx + 1))
+      ).map((c: any, idx: number) => normalizarCriterioRubrica(c, m, idx + 1)),
     }
   })
 }
 
 function normalizarRubricaInterdisciplinar(rubricaRecibida: any[]) {
   const criteriosTransversales = [
-    { id: "Integración de aprendizajes", d4: "La propuesta integra de forma explícita, articulada y armónica saberes de las asignaturas participantes en sus contenidos, datos y gráficos. (4 pts)", d3: "Integra aprendizajes de la mayoría de las áreas con conexiones claras, aunque algunas secundarias sean implícitas. (3 pts)", d2: "Presenta saberes de materias aisladas con escasa conexión entre sí o con el producto. (2 pts)", d1: "Contenidos dispersos sin articulación ni justificación interdisciplinar. (1 pt)" },
-    { id: "Respuesta al desafío", d4: "Responde de manera directa, completa, innovadora y viable a la problemática central planteada en el entorno escolar. (4 pts)", d3: "Responde claramente al desafío con propuestas pertinentes que cubren la mayoría de aristas del problema. (3 pts)", d2: "Responde parcialmente al desafío con propuestas genéricas o poco viables en la práctica. (2 pts)", d1: "No responde a la problemática o plantea ideas inconexas con el contexto escolar. (1 pt)" },
-    { id: "Uso de evidencias", d4: "Sustenta todas sus propuestas con datos rigurosos, observaciones de campo, encuestas y fuentes académicas citadas. (4 pts)", d3: "Sustenta la mayoría de propuestas con datos u observaciones de campo verificables. (3 pts)", d2: "Emplea pocas evidencias o datos descontextualizados sin relación directa con la propuesta. (2 pts)", d1: "Afirmaciones y propuestas sin sustento empírico ni documental. (1 pt)" },
-    { id: "Comunicación del producto", d4: "Presentación con formato limpio, visualmente accesible (DUA), redacción sintética, ortografía impecable y sustentación oral fluida. (4 pts)", d3: "Formato adecuado y legible; comunica con claridad y orden, presentando errores menores que no afectan la comprensión. (3 pts)", d2: "Formato descuidado o poco aprovechado; redacción confusa y presentación oral con vacilaciones notables. (2 pts)", d1: "Desorganización severa, errores de redacción continuos y presentación oral incomprensible. (1 pt)" },
-    { id: "Creatividad y pertinencia", d4: "Soluciones originales, contextualizadas, viables con recursos disponibles y adaptadas a la diversidad del estudiantado. (4 pts)", d3: "Propuestas creativas y viables para el entorno, atendiendo a la mayoría de las necesidades detectadas. (3 pts)", d2: "Propuestas convencionales, poco creativas o con limitada adaptabilidad al entorno institucional. (2 pts)", d1: "Propuestas inviables, repetitivas o ajenas a las posibilidades de la institución. (1 pt)" },
-    { id: "Trabajo colaborativo", d4: "Co-responsabilidad demostrada, roles rotativos funcionales, apoyo mutuo visible y participación equitativa en la defensa del producto. (4 pts)", d3: "Trabajo en equipo evidente con roles definidos y aportes compartidos, con pequeños desequilibrios en la ejecución. (3 pts)", d2: "Participación desigual en el equipo; concentración de responsabilidades en uno o dos integrantes. (2 pts)", d1: "Falta total de coordinación y división del trabajo; evidencia de trabajo individual fragmentado. (1 pt)" }
+    { id: 'Integración de aprendizajes', d4: 'La propuesta integra de forma explícita, articulada y armónica saberes de las asignaturas participantes en sus contenidos, datos y gráficos. (4 pts)', d3: 'Integra aprendizajes de la mayoría de las áreas con conexiones claras, aunque algunas secundarias sean implícitas. (3 pts)', d2: 'Presenta saberes de materias aisladas con escasa conexión entre sí o con el producto. (2 pts)', d1: 'Contenidos dispersos sin articulación ni justificación interdisciplinar. (1 pt)' },
+    { id: 'Respuesta al desafío', d4: 'Responde de manera directa, completa, innovadora y viable a la problemática central planteada en el entorno escolar. (4 pts)', d3: 'Responde claramente al desafío con propuestas pertinentes que cubren la mayoría de aristas del problema. (3 pts)', d2: 'Responde parcialmente al desafío con propuestas genéricas o poco viables en la práctica. (2 pts)', d1: 'No responde a la problemática o plantea ideas inconexas con el contexto escolar. (1 pt)' },
+    { id: 'Uso de evidencias', d4: 'Sustenta todas sus propuestas con datos rigurosos, observaciones de campo, encuestas y fuentes académicas citadas. (4 pts)', d3: 'Sustenta la mayoría de propuestas con datos u observaciones de campo verificables. (3 pts)', d2: 'Emplea pocas evidencias o datos descontextualizados sin relación directa con la propuesta. (2 pts)', d1: 'Afirmaciones y propuestas sin sustento empírico ni documental. (1 pt)' },
+    { id: 'Comunicación del producto', d4: 'Presentación con formato limpio, visualmente accesible (DUA), redacción sintética, ortografía impecable y sustentación oral fluida. (4 pts)', d3: 'Formato adecuado y legible; comunica con claridad y orden, presentando errores menores que no afectan la comprensión. (3 pts)', d2: 'Formato descuidado o poco aprovechado; redacción confusa y presentación oral con vacilaciones notables. (2 pts)', d1: 'Desorganización severa, errores de redacción continuos y presentación oral incomprensible. (1 pt)' },
+    { id: 'Creatividad y pertinencia', d4: 'Soluciones originales, contextualizadas, viables con recursos disponibles y adaptadas a la diversidad del estudiantado. (4 pts)', d3: 'Propuestas creativas y viables para el entorno, atendiendo a la mayoría de las necesidades detectadas. (3 pts)', d2: 'Propuestas convencionales, poco creativas o con limitada adaptabilidad al entorno institucional. (2 pts)', d1: 'Propuestas inviables, repetitivas o ajenas a las posibilidades de la institución. (1 pt)' },
+    { id: 'Trabajo colaborativo', d4: 'Co-responsabilidad demostrada, roles rotativos funcionales, apoyo mutuo visible y participación equitativa en la defensa del producto. (4 pts)', d3: 'Trabajo en equipo evidente con roles definidos y aportes compartidos, con pequeños desequilibrios en la ejecución. (3 pts)', d2: 'Participación desigual en el equipo; concentración de responsabilidades en uno o dos integrantes. (2 pts)', d1: 'Falta total de coordinación y división del trabajo; evidencia de trabajo individual fragmentado. (1 pt)' },
   ]
 
   const lista = Array.isArray(rubricaRecibida) ? rubricaRecibida : []
 
   return criteriosTransversales.map(ct => {
-    const coincidencia = lista.find((r: any) => 
+    const coincidencia = lista.find((r: any) =>
       (r.criterio || '').toLowerCase().includes(ct.id.toLowerCase().substring(0, 10))
     )
 
@@ -168,7 +257,7 @@ function normalizarRubricaInterdisciplinar(rubricaRecibida: any[]) {
         destacado: String(coincidencia.destacado || coincidencia.excelente || coincidencia.nivel4 || ct.d4).trim(),
         esperado: String(coincidencia.esperado || coincidencia.satisfactorio || coincidencia.nivel3 || ct.d3).trim(),
         proceso: String(coincidencia.proceso || coincidencia.en_proceso || coincidencia.nivel2 || ct.d2).trim(),
-        apoyo: String(coincidencia.apoyo || coincidencia.necesita_mejora || coincidencia.nivel1 || ct.d1).trim()
+        apoyo: String(coincidencia.apoyo || coincidencia.necesita_mejora || coincidencia.nivel1 || ct.d1).trim(),
       }
     }
 
@@ -177,7 +266,7 @@ function normalizarRubricaInterdisciplinar(rubricaRecibida: any[]) {
       destacado: ct.d4,
       esperado: ct.d3,
       proceso: ct.d2,
-      apoyo: ct.d1
+      apoyo: ct.d1,
     }
   })
 }
@@ -206,79 +295,79 @@ function construirActividadesDesdeSaberesReales(
   if (esCiencias) {
     return [
       {
-        fase_titulo: "1. Planificación",
-        pregunta_orientadora: "¿Qué vamos a investigar y para qué?",
-        resultado_fase: "Propósito, desafío y preguntas",
+        fase_titulo: '1. Planificación',
+        pregunta_orientadora: '¿Qué vamos a investigar y para qué?',
+        resultado_fase: 'Propósito, desafío y preguntas',
         actividades: `- [DUA-1.1] Explorar directamente el entorno escolar con lupa y bitácora para registrar zonas verdes, plantas, exposición solar y pequeños seres vivos.\n- [DUA-2.5] Formular preguntas investigativas de campo sobre la función de ${saberDec} y acordar las fichas biológicas que aportará la materia al "${productoFinal}".`,
-        recursos: "Bitácora de equipo, ficha de observación in situ, lupa, plano simple del patio escolar, frascos para muestras."
+        recursos: 'Bitácora de equipo, ficha de observación in situ, lupa, plano simple del patio escolar, frascos para muestras.',
       },
       {
-        fase_titulo: "2. Organización e investigación",
-        pregunta_orientadora: "¿Cómo vamos a hacerlo?",
-        resultado_fase: "Plan de trabajo",
+        fase_titulo: '2. Organización e investigación',
+        pregunta_orientadora: '¿Cómo vamos a hacerlo?',
+        resultado_fase: 'Plan de trabajo',
         actividades: `- [DUA-3.1] Elaborar instrumentos de indagación: ficha de conteo de especies, registro de temperatura/sombra y guía de observación de campo.\n- [DUA-5.1] Recolectar hojas caídas y muestras del terreno durante los recreos, catalogando datos sobre ${saberDec} en tablas de registro.`,
-        recursos: "Fichas de conteo, bolsas de recolección de muestras, termómetro simple, libreta de campo, guantes."
+        recursos: 'Fichas de conteo, bolsas de recolección de muestras, termómetro simple, libreta de campo, guantes.',
       },
       {
-        fase_titulo: "3. Ejecución e integración de saberes",
-        pregunta_orientadora: "¿Cómo resolvemos el desafío?",
-        resultado_fase: "Producto + evidencias",
+        fase_titulo: '3. Ejecución e integración de saberes',
+        pregunta_orientadora: '¿Cómo resolvemos el desafío?',
+        resultado_fase: 'Producto + evidencias',
         actividades: `- [DUA-2.2] Montar muestras en portaobjetos y comparar estructuras biológicas aplicando ${saberProc} con lupa o microscopio para fundamentar el bienestar ambiental.\n- [DUA-5.2] Redactar y maquetar la sección técnica de Ciencias Naturales dentro del "${productoFinal}" (infografías de flora, fauna y microambientes).\n- [DUA-7.1] Validar el borrador de la sección con docentes y pares para verificar la exactitud de las afirmaciones científicas.`,
-        recursos: "Microscopio escolar o lupa de mano, portaobjetos, láminas didácticas, plantilla del folleto, lista de cotejo de validación."
+        recursos: 'Microscopio escolar o lupa de mano, portaobjetos, láminas didácticas, plantilla del folleto, lista de cotejo de validación.',
       },
       {
-        fase_titulo: "4. Socialización, presentación y difusión",
-        pregunta_orientadora: "¿Qué descubrimos y cómo lo comunicamos?",
-        resultado_fase: "Presentación del producto",
+        fase_titulo: '4. Socialización, presentación y difusión',
+        pregunta_orientadora: '¿Qué descubrimos y cómo lo comunicamos?',
+        resultado_fase: 'Presentación del producto',
         actividades: `- [DUA-6.1] Elaborar tarjetas de apoyo mnemotécnico y ensayar la sustentación oral de las evidencias biológicas recolectadas.\n- [DUA-8.3] Demostrar y defender públicamente la sección de Ciencias Naturales ante la comunidad escolar durante la feria del proyecto.`,
-        recursos: `"${productoFinal}" terminado, cartel de exhibición, tarjetas de apoyo visual, fichas de retroalimentación.`
+        recursos: `"${productoFinal}" terminado, cartel de exhibición, tarjetas de apoyo visual, fichas de retroalimentación.`,
       },
       {
-        fase_titulo: "5. Evaluación, reflexión y metacognición",
-        pregunta_orientadora: "¿Qué aprendimos y qué podemos mejorar?",
-        resultado_fase: "Metacognición y compromisos",
+        fase_titulo: '5. Evaluación, reflexión y metacognición',
+        pregunta_orientadora: '¿Qué aprendimos y qué podemos mejorar?',
+        resultado_fase: 'Metacognición y compromisos',
         actividades: `- [DUA-9.1] Autoevaluar los aprendizajes logrados mediante la rúbrica disciplinar analítica sobre ${saberDec}.\n- [DUA-9.3] Redactar un compromiso personal sobre ${saberAct} para conservar los espacios verdes y archivar las fichas de campo en el portafolio.`,
-        recursos: "Rúbrica analítica disciplinar, cuestionario de reflexión metacognitiva, portafolio de equipo."
-      }
+        recursos: 'Rúbrica analítica disciplinar, cuestionario de reflexión metacognitiva, portafolio de equipo.',
+      },
     ]
   }
 
   return [
     {
-      fase_titulo: "1. Planificación",
-      pregunta_orientadora: "¿Qué vamos a investigar y para qué?",
-      resultado_fase: "Propósito, desafío y preguntas",
+      fase_titulo: '1. Planificación',
+      pregunta_orientadora: '¿Qué vamos a investigar y para qué?',
+      resultado_fase: 'Propósito, desafío y preguntas',
       actividades: `- [DUA-1.2] Explorar de manera directa el entorno escolar identificando situaciones reales comunicativas o motrices vinculadas a ${saberDec}.\n- [DUA-3.2] Formular un banco de preguntas investigativas y delimitar en la bitácora los componentes específicos a aportar al "${productoFinal}".`,
-      recursos: "Bitácora de equipo, ficha de exploración diagnóstica, libreta de apuntes."
+      recursos: 'Bitácora de equipo, ficha de exploración diagnóstica, libreta de apuntes.',
     },
     {
-      fase_titulo: "2. Organización e investigación",
-      pregunta_orientadora: "¿Cómo vamos a hacerlo?",
-      resultado_fase: "Plan de trabajo",
+      fase_titulo: '2. Organización e investigación',
+      pregunta_orientadora: '¿Cómo vamos a hacerlo?',
+      resultado_fase: 'Plan de trabajo',
       actividades: `- [DUA-2.1] Diseñar guías de entrevista estructurada o fichas de registro de desempeño sobre ${saberDec}.\n- [DUA-5.3] Aplicar los instrumentos durante los recreos o tiempos de clase, registrando testimonios o mediciones en planillas.`,
-      recursos: "Guías de entrevista impresas, cronómetro o grabadora de audio, fichas de registro."
+      recursos: 'Guías de entrevista impresas, cronómetro o grabadora de audio, fichas de registro.',
     },
     {
-      fase_titulo: "3. Ejecución e integración de saberes",
-      pregunta_orientadora: "¿Cómo resolvemos el desafío?",
-      resultado_fase: "Producto + evidencias",
+      fase_titulo: '3. Ejecución e integración de saberes',
+      pregunta_orientadora: '¿Cómo resolvemos el desafío?',
+      resultado_fase: 'Producto + evidencias',
       actividades: `- [DUA-4.1] Redactar los artículos formativos, pautas de juego o reglamentos inclusivos aplicando las destrezas de ${saberProc}.\n- [DUA-5.2] Maquetar y diagramar la sección de ${asig} en el "${productoFinal}", verificando la claridad del mensaje y la cohesión textual.\n- [DUA-7.2] Validar el borrador con lectores de otros cursos y corregir el estilo y la diagramación según sus observaciones.`,
-      recursos: `Plantilla del folleto, borradores de texto, diccionario escolar, lista de cotejo de corrección.`
+      recursos: 'Plantilla del folleto, borradores de texto, diccionario escolar, lista de cotejo de corrección.',
     },
     {
-      fase_titulo: "4. Socialización, presentación y difusión",
-      pregunta_orientadora: "¿Qué descubrimos y cómo lo comunicamos?",
-      resultado_fase: "Presentación del producto",
+      fase_titulo: '4. Socialización, presentación y difusión',
+      pregunta_orientadora: '¿Qué descubrimos y cómo lo comunicamos?',
+      resultado_fase: 'Presentación del producto',
       actividades: `- [DUA-6.2] Elaborar tarjetas de apoyo mnemotécnico y ensayar la oratoria/demostración práctica cuidando la modulación y la claridad.\n- [DUA-8.1] Exponer y difundir el "${productoFinal}" ante la comunidad educativa durante la feria escolar, explicando las recomendaciones.`,
-      recursos: `"${productoFinal}" impreso, tarjetas de apoyo oral, cartel o circuito demostrativo.`
+      recursos: `"${productoFinal}" impreso, tarjetas de apoyo oral, cartel o circuito demostrativo.`,
     },
     {
-      fase_titulo: "5. Evaluación, reflexión y metacognición",
-      pregunta_orientadora: "¿Qué aprendimos y qué podemos mejorar?",
-      resultado_fase: "Metacognición y compromisos",
+      fase_titulo: '5. Evaluación, reflexión y metacognición',
+      pregunta_orientadora: '¿Qué aprendimos y qué podemos mejorar?',
+      resultado_fase: 'Metacognición y compromisos',
       actividades: `- [DUA-9.1] Autoevaluar los aprendizajes alcanzados mediante la aplicación de la rúbrica disciplinar analítica.\n- [DUA-9.2] Redactar una reflexión metacognitiva sobre la importancia de practicar ${saberAct} y archivar las evidencias en el portafolio.`,
-      recursos: "Rúbrica analítica disciplinar, ficha de reflexión personal, portafolio de equipo."
-    }
+      recursos: 'Rúbrica analítica disciplinar, ficha de reflexión personal, portafolio de equipo.',
+    },
   ]
 }
 
@@ -304,49 +393,49 @@ function construirRubricaDisciplinarEspecifica(
       destacado: `Fundamenta con total rigor conceptual y exactitud ${decPrincipal} para resolver el reto planteado en el proyecto. (4 pts)`,
       esperado: `Aplica adecuadamente los conceptos de ${decPrincipal} en el proyecto con mínimas imprecisiones teóricas. (3 pts)`,
       en_proceso: `Evidencia comprensión parcial de ${decPrincipal} o comete errores conceptuales en sus evidencias. (2 pts)`,
-      apoyo: `No demuestra comprensión de los conceptos básicos o requiere acompañamiento continuo para identificarlos. (1 pt)`
+      apoyo: `No demuestra comprensión de los conceptos básicos o requiere acompañamiento continuo para identificarlos. (1 pt)`,
     },
     {
       criterio: `2. Precisión Procedimental y Técnica (${procPrincipal.substring(0, 42)})`,
       destacado: `Ejecuta con excelencia y rigurosidad los procedimientos de ${procPrincipal} en la elaboración de sus tareas. (4 pts)`,
       esperado: `Desarrolla correctamente las tareas procedimentales aplicando ${procPrincipal} con pequeños detalles de forma. (3 pts)`,
       en_proceso: `Ejecuta los procedimientos de forma incompleta o con errores técnicos en la aplicación práctica. (2 pts)`,
-      apoyo: `No logra ejecutar las tareas procedimentales requeridas o necesita guía paso a paso. (1 pt)`
+      apoyo: `No logra ejecutar las tareas procedimentales requeridas o necesita guía paso a paso. (1 pt)`,
     },
     {
       criterio: `3. Aplicación Directa al Producto Final ("${productoFinal.substring(0, 30)}")`,
       destacado: `La sección de ${asig} aporta evidencias concretas, verificadas y de alta calidad visual al "${productoFinal}". (4 pts)`,
       esperado: `Aporta una sección completa, ordenada y pertinente dentro del "${productoFinal}". (3 pts)`,
       en_proceso: `La sección luce desarticulada del producto común o presenta descuidos en la presentación. (2 pts)`,
-      apoyo: `Entrega una sección incompleta o que no aporta a la solución del desafío común. (1 pt)`
+      apoyo: `Entrega una sección incompleta o que no aporta a la solución del desafío común. (1 pt)`,
     },
     {
       criterio: `4. Actitud Colaborativa y Reflexión Metacognitiva (${actPrincipal.substring(0, 35)})`,
       destacado: `Cumple sus roles de equipo con responsabilidad activa, evidencia ${actPrincipal} y reflexiona a profundidad en la Fase 5. (4 pts)`,
       esperado: `Cumple sus responsabilidades en el equipo y completa una reflexión metacognitiva adecuada. (3 pts)`,
       en_proceso: `Participación irregular en las tareas del equipo o reflexión metacognitiva superficial. (2 pts)`,
-      apoyo: `Requiere intervención constante del docente para colaborar con sus pares y reflexionar. (1 pt)`
-    }
+      apoyo: `Requiere intervención constante del docente para colaborar con sus pares y reflexionar. (1 pt)`,
+    },
   ]
 }
 
 export async function POST(req: Request) {
   try {
     const body = await req.json()
-    const { 
+    const {
       tipo,
-      tipoModelo, 
-      tema, 
-      subnivel, 
-      grado, 
+      tipoModelo,
+      tema,
+      subnivel,
+      grado,
       grado_curso,
-      asignatura, 
-      ejeTematico, 
+      asignatura,
+      ejeTematico,
       competenciasPrincipales,
       filasSaberes,
-      noSemanas, 
+      noSemanas,
       numero_semanas,
-      trimestre, 
+      trimestre,
       paralelo,
       titulo,
       situacion_aprendizaje,
@@ -362,7 +451,7 @@ export async function POST(req: Request) {
       bloquesManuales,
       tituloSiaUsuario,
       descripcionSiaUsuario,
-      temasTrimestreUsuario
+      temasTrimestreUsuario,
     } = body
 
     const gradoFinal = sanitizarTextoEntrada(grado || grado_curso || '8vo Grado EGB', 100)
@@ -391,14 +480,18 @@ Responde ÚNICAMENTE un JSON con:
 
       try {
         const resIa = await generarConIA(promptEstructura, 1200)
-        const parsed = JSON.parse(resIa.replace(/```json/g, '').replace(/```/g, '').trim())
+        const parsed = parsearJsonSeguro(resIa)
         return NextResponse.json(parsed)
-      } catch (e) {
+      } catch {
         return NextResponse.json({
-          titulo: titulo || `Espacios Seguros y Convivencia Activa`,
-          situacion_aprendizaje: situacion_aprendizaje || `En la institución educativa se aborda la necesidad de conectar los saberes para rediseñar espacios y resolver problemáticas del entorno.`,
-          desafio: desafio || `¿Cómo integramos los conocimientos de nuestras asignaturas para proponer soluciones verificadas y viables?`,
-          producto: producto || `Guía de Convivencia y Rediseño de Espacios en Folleto Físico A4 de 4 páginas`
+          titulo: titulo || 'Espacios Seguros y Convivencia Activa',
+          situacion_aprendizaje:
+            situacion_aprendizaje ||
+            'En la institución educativa se aborda la necesidad de conectar los saberes para rediseñar espacios y resolver problemáticas del entorno.',
+          desafio:
+            desafio ||
+            '¿Cómo integramos los conocimientos de nuestras asignaturas para proponer soluciones verificadas y viables?',
+          producto: producto || 'Guía de Convivencia y Rediseño de Espacios en Folleto Físico A4 de 4 páginas',
         })
       }
     }
@@ -407,47 +500,75 @@ Responde ÚNICAMENTE un JSON con:
     // 2. PROYECTO INTERDISCIPLINAR COMPLETO (MODELO MINISTERIAL OFICIAL CNC)
     // =========================================================================
     if (tipo === 'cnc_proyecto' || tipoModelo === 'cnc_proyecto') {
-      const materiasLista = (materias_participantes && materias_participantes.length > 0) 
-        ? materias_participantes 
-        : ['Lengua y Literatura', 'Ciencias Naturales', 'Ciencias Sociales', 'Educación Cultural y Artística', 'Matemática', 'Educación Física', 'Lengua Extranjera - English']
+      const materiasLista =
+        materias_participantes && materias_participantes.length > 0
+          ? materias_participantes
+          : [
+              'Lengua y Literatura',
+              'Ciencias Naturales',
+              'Ciencias Sociales',
+              'Educación Cultural y Artística',
+              'Matemática',
+              'Educación Física',
+              'Lengua Extranjera - English',
+            ]
 
-      const desgloseSeguro: any[] = Array.isArray(desglose_curricular_interdisciplinar) && desglose_curricular_interdisciplinar.length > 0
-        ? desglose_curricular_interdisciplinar
-        : materiasLista.map((m: string) => {
-            const compObj = competencias_a_evaluar?.find((c: any) => c.asignatura === m)
-            return {
-              asignatura: m,
-              competencia: compObj?.competencia || `Desarrollar y aplicar destrezas de ${m} orientadas al proyecto.`,
-              indicadores: compObj?.indicadores_disponibles || [],
-              declarativos: compObj?.declarativos_disponibles || [],
-              procedimentales: compObj?.procedimentales_disponibles || [],
-              actitudinales: compObj?.actitudinales_disponibles || []
-            }
-          })
+      const desgloseSeguro: any[] =
+        Array.isArray(desglose_curricular_interdisciplinar) && desglose_curricular_interdisciplinar.length > 0
+          ? desglose_curricular_interdisciplinar
+          : materiasLista.map((m: string) => {
+              const compObj = competencias_a_evaluar?.find((c: any) => c.asignatura === m)
+              return {
+                asignatura: m,
+                competencia: compObj?.competencia || `Desarrollar y aplicar destrezas de ${m} orientadas al proyecto.`,
+                indicadores: compObj?.indicadores_disponibles || [],
+                declarativos: compObj?.declarativos_disponibles || [],
+                procedimentales: compObj?.procedimentales_disponibles || [],
+                actitudinales: compObj?.actitudinales_disponibles || [],
+              }
+            })
 
-      const productoNombre = producto || "Guía de Convivencia y Recreación Activa 'Patios en Armonía' (folleto de 4 páginas en formato A4 doblado por la mitad)"
-      const tituloNombre = titulo || 'Espacios Seguros y Convivencia Activa: rediseñando los patios escolares para el bienestar y la inclusión'
-      const desafioNombre = desafio || '¿Cómo podemos rediseñar los espacios escolares para fomentar una convivencia pacífica, inclusiva y saludable?'
+      const productoNombre =
+        producto ||
+        "Guía de Convivencia y Recreación Activa 'Patios en Armonía' (folleto de 4 páginas en formato A4 doblado por la mitad)"
+      const tituloNombre =
+        titulo ||
+        'Espacios Seguros y Convivencia Activa: rediseñando los patios escolares para el bienestar y la inclusión'
+      const desafioNombre =
+        desafio ||
+        '¿Cómo podemos rediseñar los espacios escolares para fomentar una convivencia pacífica, inclusiva y saludable?'
 
       const matrizCurricularOficial = materiasLista.map((m: string) => {
         const itemDesglose = desgloseSeguro.find(d => d.asignatura.toUpperCase() === m.toUpperCase())
         const itemComp = competencias_a_evaluar?.find((c: any) => c.asignatura.toUpperCase() === m.toUpperCase())
 
-        const indsRaw = Array.isArray(itemDesglose?.indicadores) && itemDesglose.indicadores.length > 0 
-          ? itemDesglose.indicadores 
-          : (Array.isArray(itemComp?.indicadores_disponibles) ? itemComp.indicadores_disponibles : [itemComp?.indicador || ''])
+        const indsRaw =
+          Array.isArray(itemDesglose?.indicadores) && itemDesglose.indicadores.length > 0
+            ? itemDesglose.indicadores
+            : Array.isArray(itemComp?.indicadores_disponibles)
+              ? itemComp.indicadores_disponibles
+              : [itemComp?.indicador || '']
 
-        const decsRaw = Array.isArray(itemDesglose?.declarativos) && itemDesglose.declarativos.length > 0 
-          ? itemDesglose.declarativos 
-          : (Array.isArray(itemComp?.declarativos_disponibles) ? itemComp.declarativos_disponibles : [itemComp?.declarativo || ''])
+        const decsRaw =
+          Array.isArray(itemDesglose?.declarativos) && itemDesglose.declarativos.length > 0
+            ? itemDesglose.declarativos
+            : Array.isArray(itemComp?.declarativos_disponibles)
+              ? itemComp.declarativos_disponibles
+              : [itemComp?.declarativo || '']
 
-        const procsRaw = Array.isArray(itemDesglose?.procedimentales) && itemDesglose.procedimentales.length > 0 
-          ? itemDesglose.procedimentales 
-          : (Array.isArray(itemComp?.procedimentales_disponibles) ? itemComp.procedimentales_disponibles : [itemComp?.procedimental || ''])
+        const procsRaw =
+          Array.isArray(itemDesglose?.procedimentales) && itemDesglose.procedimentales.length > 0
+            ? itemDesglose.procedimentales
+            : Array.isArray(itemComp?.procedimentales_disponibles)
+              ? itemComp.procedimentales_disponibles
+              : [itemComp?.procedimental || '']
 
-        const actsRaw = Array.isArray(itemDesglose?.actitudinales) && itemDesglose.actitudinales.length > 0 
-          ? itemDesglose.actitudinales 
-          : (Array.isArray(itemComp?.actitudinales_disponibles) ? itemComp.actitudinales_disponibles : [itemComp?.actitudinal || ''])
+        const actsRaw =
+          Array.isArray(itemDesglose?.actitudinales) && itemDesglose.actitudinales.length > 0
+            ? itemDesglose.actitudinales
+            : Array.isArray(itemComp?.actitudinales_disponibles)
+              ? itemComp.actitudinales_disponibles
+              : [itemComp?.actitudinal || '']
 
         const indTexto = indsRaw.join('\n')
         const aporteTexto = `Aporte: Sostiene la elaboración de la sección de ${m} dentro de '${productoNombre}', aportando evidencias y datos empíricos de campo.`
@@ -458,16 +579,23 @@ Responde ÚNICAMENTE un JSON con:
           indicadores_evaluacion: `${indTexto}\n${aporteTexto}`,
           saberes_declarativos: decsRaw.join('\n'),
           saberes_procedimentales: procsRaw.join('\n'),
-          saberes_actitudinales: actsRaw.join('\n')
+          saberes_actitudinales: actsRaw.join('\n'),
         }
       })
 
-      const desgloseCurricularDetallado = desgloseSeguro.map((d: any, idx: number) => {
-        const decLimpio = Array.isArray(d.declarativos) ? d.declarativos.map((s: string) => limpiarCodigoCurricular(s)).filter(Boolean) : []
-        const procLimpio = Array.isArray(d.procedimentales) ? d.procedimentales.map((s: string) => limpiarCodigoCurricular(s)).filter(Boolean) : []
-        const actLimpio = Array.isArray(d.actitudinales) ? d.actitudinales.map((s: string) => limpiarCodigoCurricular(s)).filter(Boolean) : []
+      const desgloseCurricularDetallado = desgloseSeguro
+        .map((d: any, idx: number) => {
+          const decLimpio = Array.isArray(d.declarativos)
+            ? d.declarativos.map((s: string) => limpiarCodigoCurricular(s)).filter(Boolean)
+            : []
+          const procLimpio = Array.isArray(d.procedimentales)
+            ? d.procedimentales.map((s: string) => limpiarCodigoCurricular(s)).filter(Boolean)
+            : []
+          const actLimpio = Array.isArray(d.actitudinales)
+            ? d.actitudinales.map((s: string) => limpiarCodigoCurricular(s)).filter(Boolean)
+            : []
 
-        return `
+          return `
 ===================================================================
 MATERIA #${idx + 1}: ${d.asignatura.toUpperCase()}
 ===================================================================
@@ -480,7 +608,8 @@ ${procLimpio.length > 0 ? procLimpio.map((p: string) => `• ${p}`).join('\n') :
 SABERES ACTITUDINALES (Valores a demostrar):
 ${actLimpio.length > 0 ? actLimpio.map((a: string) => `• ${a}`).join('\n') : `• Trabajo cooperativo y ético`}
 `
-      }).join('\n')
+        })
+        .join('\n')
 
       const promptProyectoArticulado = `
 Actúa como un Diseñador Curricular Senior y Especialista en Metodologías Activas (ABP) y DUA del Ministerio de Educación del Ecuador.
@@ -548,12 +677,16 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
   "recomendaciones_pedagogicas": []
 }`
 
-      let objetoProyecto: any = null
+      let objetoProyecto: any = {
+        titulo: tituloNombre,
+        descripcion_proyecto: situacion_aprendizaje || '',
+        desafio: desafioNombre,
+        producto: productoNombre,
+      }
 
       try {
         const respuestaIa = await generarConIA(promptProyectoArticulado, 12000)
-        const jsonLimpio = respuestaIa.replace(/```json/g, '').replace(/```/g, '').trim()
-        objetoProyecto = JSON.parse(jsonLimpio)
+        objetoProyecto = parsearJsonSeguro(respuestaIa)
 
         objetoProyecto.matriz_curricular = matrizCurricularOficial
 
@@ -572,15 +705,15 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
           return {
             asignatura: m,
             fases: construirActividadesDesdeSaberesReales(
-              m, 
-              d?.competencia || '', 
-              d?.declarativos || [], 
-              d?.procedimentales || [], 
-              d?.actitudinales || [], 
-              tituloNombre, 
-              desafioNombre, 
+              m,
+              d?.competencia || '',
+              d?.declarativos || [],
+              d?.procedimentales || [],
+              d?.actitudinales || [],
+              tituloNombre,
+              desafioNombre,
               productoNombre
-            )
+            ),
           }
         })
 
@@ -594,9 +727,32 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
         objetoProyecto.rubrica_interdisciplinar = normalizarRubricaInterdisciplinar(
           objetoProyecto.rubrica_interdisciplinar || objetoProyecto.rubrica_general_producto
         )
-
       } catch (errorIa: any) {
         console.warn('IA incompleta o timeout, aplicando contingencia blindada:', errorIa.message)
+        objetoProyecto.matriz_curricular = matrizCurricularOficial
+        objetoProyecto.actividades_por_materia = materiasLista.map((m: string) => {
+          const d = desgloseSeguro.find(item => item.asignatura.toUpperCase() === m.toUpperCase())
+          return {
+            asignatura: m,
+            fases: construirActividadesDesdeSaberesReales(
+              m,
+              d?.competencia || '',
+              d?.declarativos || [],
+              d?.procedimentales || [],
+              d?.actitudinales || [],
+              tituloNombre,
+              desafioNombre,
+              productoNombre
+            ),
+          }
+        })
+        objetoProyecto.rubricas_disciplinares_por_materia = normalizarRubricasDisciplinas(
+          [],
+          materiasLista,
+          desgloseSeguro,
+          productoNombre
+        )
+        objetoProyecto.rubrica_interdisciplinar = normalizarRubricaInterdisciplinar([])
       }
 
       if (docente_id && institucion_id) {
@@ -617,7 +773,7 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
             competencia_especifica: objetoProyecto.desafio,
             bloques_competencias: matrizCurricularOficial,
             semanas: objetoProyecto.actividades_por_materia || [],
-            filas_saberes: objetoProyecto
+            filas_saberes: objetoProyecto,
           })
           .select('id')
           .single()
@@ -630,7 +786,7 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
         return NextResponse.json({
           id: insertData.id,
           mensaje: 'Proyecto interdisciplinar generado exitosamente',
-          ...objetoProyecto
+          ...objetoProyecto,
         })
       }
 
@@ -640,27 +796,34 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
     // =========================================================================
     // 3. MODELOS DISCIPLINARIOS PREVIOS (MULTIGRADO, COPISI, PILOTO, INICIAL)
     // =========================================================================
-    const esIngles = asignatura && (
-      asignatura.toLowerCase().includes('inglés') || 
-      asignatura.toLowerCase().includes('ingles') || 
-      asignatura.toLowerCase().includes('foreign language')
-    )
-    
-    const instruccionIdioma = esIngles 
-      ? "CRITICAL: Subject is English. Generate ALL fields STRICTLY IN ENGLISH."
-      : "Genera todo en español formal adaptado al currículo de Ecuador."
+    const esIngles =
+      asignatura &&
+      (asignatura.toLowerCase().includes('inglés') ||
+        asignatura.toLowerCase().includes('ingles') ||
+        asignatura.toLowerCase().includes('foreign language'))
+
+    const instruccionIdioma = esIngles
+      ? 'CRITICAL: Subject is English. Generate ALL fields STRICTLY IN ENGLISH.'
+      : 'Genera todo en español formal adaptado al currículo de Ecuador.'
 
     let promptText = ''
     let jsonText = ''
+    let requiereSemanas = false
 
     if (tipoModelo === 'multigrado_eje') {
       // (Se mantiene la estructura existente)
     } else if (tipoModelo === 'estructura_tematica') {
       // (Se mantiene la estructura existente)
     } else if (tipoModelo === 'secuencia_copisi') {
-      const saberesTexto = filasSaberes?.map((f: any, idx: number) => `
+      requiereSemanas = true
+      const saberesTexto =
+        filasSaberes
+          ?.map(
+            (f: any, idx: number) => `
 -[${idx + 1}] Comp: "${f.competenciaFila || ''}" | Ind: "${f.indicador || ''}" | Dec: "${f.declarativo || ''}" | Proc: "${f.procedimental || ''}" | Act: "${f.actitudinal || ''}"
-      `).join('\n') || 'Sin saberes'
+      `
+          )
+          .join('\n') || 'Sin saberes'
 
       const totalSemanas = noSemanas || 8
       const contextoDatos = estructuraTematicaPrevia?.length > 0 ? JSON.stringify(estructuraTematicaPrevia) : saberesTexto
@@ -678,7 +841,7 @@ REGLAS OBLIGATORIAS:
 3. Utiliza estrictamente viñetas con guiones (-) para enlistar las actividades y pasos pedagógicos; jamás utilices numeración (1, 2, 3...).
 4. Incluye opcionalmente códigos DUA institucionales (como [DUA-1.1], [DUA-2.2]) al inicio de las líneas para permitir su filtrado dinámico en la vista de la aplicación.
 5. El tema de cada semana debe ir ligado estrechamente al saber declarativo correspondiente.
-6. Genera recursos de video utilizando exactamente el formato de búsqueda: https://www.youtube.com/results?search_query=... adaptado al tema.
+6. Genera recursos de video utilizando exactamente el formato de búsqueda: [https://www.youtube.com/results?search_query=](https://www.youtube.com/results?search_query=)... adaptado al tema.
 
 JSON exacto con arreglo "semanas" de ${totalSemanas} elementos:
 {
@@ -699,38 +862,43 @@ JSON exacto con arreglo "semanas" de ${totalSemanas} elementos:
   ]
 }`
       jsonText = await generarConIA(promptText, 11000)
-
     } else if (tipoModelo === 'secuencia_piloto_zona6') {
+      requiereSemanas = true
       const bloques = Array.isArray(bloquesManuales) ? bloquesManuales : []
       const totalSemanas = Math.max(1, Math.min(12, Number(noSemanas) || 7))
 
-      const resumenBloques = bloques.map((b: any, idx: number) => {
-        const tieneSeleccionManual =
-          (Array.isArray(b.indicadoresSeleccionados) && b.indicadoresSeleccionados.length > 0) ||
-          (Array.isArray(b.declarativosSeleccionados) && b.declarativosSeleccionados.length > 0) ||
-          (Array.isArray(b.procedimentalesSeleccionados) && b.procedimentalesSeleccionados.length > 0) ||
-          (Array.isArray(b.actitudinalesSeleccionados) && b.actitudinalesSeleccionados.length > 0)
+      const resumenBloques = bloques
+        .map((b: any, idx: number) => {
+          const tieneSeleccionManual =
+            (Array.isArray(b.indicadoresSeleccionados) && b.indicadoresSeleccionados.length > 0) ||
+            (Array.isArray(b.declarativosSeleccionados) && b.declarativosSeleccionados.length > 0) ||
+            (Array.isArray(b.procedimentalesSeleccionados) && b.procedimentalesSeleccionados.length > 0) ||
+            (Array.isArray(b.actitudinalesSeleccionados) && b.actitudinalesSeleccionados.length > 0)
 
-        const inds = b.indicadoresSeleccionados?.length > 0 ? b.indicadoresSeleccionados : (b.indicadoresDisponibles || [])
-        const decs = b.declarativosSeleccionados?.length > 0 ? b.declarativosSeleccionados : (b.declarativosDisponibles || [])
-        const procs = b.procedimentalesSeleccionados?.length > 0 ? b.procedimentalesSeleccionados : (b.procedimentalesDisponibles || [])
-        const acts = b.actitudinalesSeleccionados?.length > 0 ? b.actitudinalesSeleccionados : (b.actitudinalesDisponibles || [])
+          const inds = b.indicadoresSeleccionados?.length > 0 ? b.indicadoresSeleccionados : b.indicadoresDisponibles || []
+          const decs = b.declarativosSeleccionados?.length > 0 ? b.declarativosSeleccionados : b.declarativosDisponibles || []
+          const procs = b.procedimentalesSeleccionados?.length > 0 ? b.procedimentalesSeleccionados : b.procedimentalesDisponibles || []
+          const acts = b.actitudinalesSeleccionados?.length > 0 ? b.actitudinalesSeleccionados : b.actitudinalesDisponibles || []
 
-        return `Bloque #${idx + 1} (Competencia: "${sanitizarTextoEntrada(b.competencia || 'General', 800)}") — Modo: ${tieneSeleccionManual ? 'SELECCIÓN MANUAL DEL DOCENTE (Respetar exactamente los seleccionados y dosificarlos en las semanas)' : 'SOLO COMPETENCIA SELECCIONADA (Recortar y elegir los indicadores y saberes necesarios en orden secuencial del trimestre para cubrir exactamente ' + totalSemanas + ' semanas)'}:
+          return `Bloque #${idx + 1} (Competencia: "${sanitizarTextoEntrada(b.competencia || 'General', 800)}") — Modo: ${tieneSeleccionManual ? 'SELECCIÓN MANUAL DEL DOCENTE (Respetar exactamente los seleccionados y dosificarlos en las semanas)' : 'SOLO COMPETENCIA SELECCIONADA (Recortar y elegir los indicadores y saberes necesarios en orden secuencial del trimestre para cubrir exactamente ' + totalSemanas + ' semanas)'}:
 - Indicadores de evaluación: ${inds.join(' | ') || 'N/A'}
 - Saberes Declarativos (Base para el tema semanal): ${decs.join(' | ') || 'N/A'}
 - Saberes Procedimentales: ${procs.join(' | ') || 'N/A'}
 - Saberes Actitudinales: ${acts.join(' | ') || 'N/A'}`
-      }).join('\n\n')
+        })
+        .join('\n\n')
 
-      const esInglesPiloto = String(asignatura).toLowerCase().includes('inglés') || String(asignatura).toLowerCase().includes('ingles') || String(asignatura).toLowerCase().includes('english')
+      const esInglesPiloto =
+        String(asignatura).toLowerCase().includes('inglés') ||
+        String(asignatura).toLowerCase().includes('ingles') ||
+        String(asignatura).toLowerCase().includes('english')
       const esLenguaPiloto = String(asignatura).toLowerCase().includes('lengua')
 
-      const instruccionEnfoque = esInglesPiloto 
-        ? "CRITICAL REQUIREMENT: Generate ALL text in ENGLISH, structuring tasks around the 4 macro-skills." 
-        : esLenguaPiloto 
-        ? "REQUISITO OBLIGATORIO: Estructura las actividades en torno a las macrodestrezas de Lengua y Literatura." 
-        : ""
+      const instruccionEnfoque = esInglesPiloto
+        ? 'CRITICAL REQUIREMENT: Generate ALL text in ENGLISH, structuring tasks around the 4 macro-skills.'
+        : esLenguaPiloto
+          ? 'REQUISITO OBLIGATORIO: Estructura las actividades en torno a las macrodestrezas de Lengua y Literatura.'
+          : ''
 
       promptText = `Eres un Diseñador Curricular Senior y Especialista en Metodologías Activas, Ciclo ERCA y Diseño Universal para el Aprendizaje (DUA) del Ministerio de Educación de Ecuador (Secuencia Piloto Zona 6).
 
@@ -766,19 +934,19 @@ REGLA DE FORMATO INQUEBRANTABLE:
 
 En cada semana, estructura los tres momentos de la clase exactamente así:
 1. 'sugerenciasInicio' (4 viñetas directas, sin subtítulos):
-   - Primera viñeta: dinámica lúdica o reto vivencial de exploración vinculada al tema de la semana.
-   - Segunda viñeta: pregunta o situación problematizadora de reflexión sobre experiencias cotidianas.
-   - Tercera viñeta: construcción inicial de nociones o ideas previas compartidas en grupo.
-   - Cuarta viñeta: micro-aplicación diagnóstica (trabajo individual, colaborativo, grupal o lección breve según la situación de aprendizaje).
+  - Primera viñeta: dinámica lúdica o reto vivencial de exploración vinculada al tema de la semana.
+  - Segunda viñeta: pregunta o situación problematizadora de reflexión sobre experiencias cotidianas.
+  - Tercera viñeta: construcción inicial de nociones o ideas previas compartidas en grupo.
+  - Cuarta viñeta: micro-aplicación diagnóstica (trabajo individual, colaborativo, grupal o lección breve según la situación de aprendizaje).
 2. 'sugerenciasDesarrollo' (3 viñetas directas, sin subtítulos):
-   - Primera viñeta: modelado docente y sistematización conceptual rigurosa con apoyo visual/concreto.
-   - Segunda viñeta: práctica guiada y autónoma mediante opciones flexibles de expresión y representación (evidencia flexible).
-   - Tercera viñeta: consolidación y evaluación formativa mediante un reto graduado por niveles de complejidad.
+  - Primera viñeta: modelado docente y sistematización conceptual rigurosa con apoyo visual/concreto.
+  - Segunda viñeta: práctica guiada y autónoma mediante opciones flexibles de expresión y representación (evidencia flexible).
+  - Tercera viñeta: consolidación y evaluación formativa mediante un reto graduado por niveles de complejidad.
 3. 'sugerenciasCierre' (4 viñetas directas, sin subtítulos):
-   - Primera viñeta: contraste entre la experiencia/reflexión inicial y los hallazgos alcanzados en la clase.
-   - Segunda viñeta: síntesis colectiva de la regla, concepto o procedimiento clave aprendido.
-   - Tercera viñeta: demostración práctica rápida de aplicación en un ejercicio o caso nuevo.
-   - Cuarta viñeta: cierre metacognitivo (qué aprendí, cómo lo aprendí y para qué me sirve) y transferencia a la vida diaria.
+  - Primera viñeta: contraste entre la experiencia/reflexión inicial y los hallazgos alcanzados en la clase.
+  - Segunda viñeta: síntesis colectiva de la regla, concepto o procedimiento clave aprendido.
+  - Tercera viñeta: demostración práctica rápida de aplicación en un ejercicio o caso nuevo.
+  - Cuarta viñeta: cierre metacognitivo (qué aprendí, cómo lo aprendí y para qué me sirve) y transferencia a la vida diaria.
 
 =============================================================================
 PASO 4: RECURSOS DIDÁCTICOS Y REGLA ZERO-HALLUCINATION (MINEDUC)
@@ -787,18 +955,18 @@ En el campo 'recursos' de cada semana:
 1. Incluye una sugerencia de video usando EXCLUSIVAMENTE el formato de búsqueda de YouTube:
    Video de apoyo sobre [tema]
    elaborado por el docente
-   https://www.youtube.com/results?search_query=palabras+clave+del+tema
+   [https://www.youtube.com/results?search_query=palabras+clave+del+tema](https://www.youtube.com/results?search_query=palabras+clave+del+tema)
 2. Clasifica cada recurso adicional obligatoriamente en una de estas tres categorías de origen:
-   - "elaborado por el docente" (material impreso, tarjetas, fichas, cintas, maquetas).
-   - "disponible en el aula" (material concreto, manipulativos, objetos cotidianos, pizarra).
-   - "MINEDUC" (recursos digitales o textos escolares oficiales).
+- "elaborado por el docente" (material impreso, tarjetas, fichas, cintas, maquetas).
+  - "disponible en el aula" (material concreto, manipulativos, objetos cotidianos, pizarra).
+  - "MINEDUC" (recursos digitales o textos escolares oficiales).
 3. Entrega CADA recurso siguiendo exactamente esta estructura de 3 líneas (sin viñetas ni texto adicional entre las 3 líneas, separando cada recurso con una línea en blanco):
 [Nombre exacto del recurso]
 [elaborado por el docente | disponible en el aula | MINEDUC]
 [URL exacta si es MINEDUC verificada en recursos.educacion.gob.ec/red/, o dejar en blanco si es de docente/aula]
 4. PROHIBICIÓN DE INVENCIÓN DE ENLACES (ZERO-HALLUCINATION RULE):
-   - Para los recursos "MINEDUC", busca exclusivamente en el portal oficial recursos.educacion.gob.ec/red/ recursos reales y vigentes acordes al tema y grado.
-   - NO inventes URLs ni construyas enlaces ficticios. Si no tienes certeza de una URL verificable en recursos.educacion.gob.ec/red/ para esa destreza, escribe en la tercera línea "No verificado en repositorio" o cita únicamente el título oficial del texto escolar del MINEDUC (ej. Texto de Matemática ${gradoFinal} - Mineduc) dejando la tercera línea en blanco, y NO menciones fichas digitales de ese portal en las estrategias. Si sí es pertinente usar el recurso oficial o material concreto, intégralo orgánicamente en una de las actividades.
+- Para los recursos "MINEDUC", busca exclusivamente en el portal oficial recursos.educacion.gob.ec/red/ recursos reales y vigentes acordes al tema y grado.
+  - NO inventes URLs ni construyas enlaces ficticios. Si no tienes certeza de una URL verificable en recursos.educacion.gob.ec/red/ para esa destreza, escribe en la tercera línea "No verificado en repositorio" o cita únicamente el título oficial del texto escolar del MINEDUC (ej. Texto de Matemática ${gradoFinal} - Mineduc) dejando la tercera línea en blanco, y NO menciones fichas digitales de ese portal en las estrategias. Si sí es pertinente usar el recurso oficial o material concreto, intégralo orgánicamente en una de las actividades.
 
 =============================================================================
 PASO 5: TÉCNICAS E INSTRUMENTOS DE EVALUACIÓN ARTICULADOS AL DUA
@@ -825,7 +993,7 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
       "sugerenciasInicio": "- [DUA-1.1] ...\n- [DUA-3.1] ...\n- [DUA-2.1] ...\n- [DUA-8.3] ...",
       "sugerenciasDesarrollo": "- [DUA-1.2] ...\n- [DUA-5.2] ...\n- [DUA-6.4] ...",
       "sugerenciasCierre": "- [DUA-3.3] ...\n- [DUA-2.2] ...\n- [DUA-4.1] ...\n- [DUA-9.3] ...",
-      "recursos": "Video educativo sobre ...\nelaborado por el docente\nhttps://www.youtube.com/results?search_query=...\n\nTarjetas manipulativas y fichas de trabajo\nelaborado por el docente\n\n\nTexto oficial de ${asignatura} ${gradoFinal} - Mineduc\nMINEDUC\n",
+      "recursos": "Video educativo sobre ...\nelaborado por el docente\n[https://www.youtube.com/results?search_query=](https://www.youtube.com/results?search_query=)...\n\nTarjetas manipulativas y fichas de trabajo\nelaborado por el docente\n\n\nTexto oficial de ${asignatura} ${gradoFinal} - Mineduc\nMINEDUC\n",
       "tecnica": "Análisis de desempeño y Coevaluación",
       "instrumento": "Escala descriptiva (Pauta DUA 6.4) y Rúbrica sintética en parejas (Pauta DUA 8.3)"
     }
@@ -833,8 +1001,6 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
 }`
 
       jsonText = await generarConIA(promptText, 12000)
-
-
     } else if (tipoModelo === 'secuencia_inicial_preparatoria') {
       // (Se mantiene la estructura existente)
     } else if (tipoModelo === 'multigrado_eje') {
@@ -889,9 +1055,9 @@ REGLAS OBLIGATORIAS DE CODIFICACIÓN CURRICULAR Y ACC (DUA + ERCA):
 2. "destrezas" y "destrezas_criterios": Busca y redacta las Destrezas con Criterios de Desempeño oficiales del Currículo Priorizado correspondientes a ese año de básica/bachillerato y tema, incluyendo obligatoriamente su código oficial exacto (ej. M.2.1.24., CN.2.4.6., LL.4.4.1., CS.3.1.12.). No dejes este campo vacío.
 3. "indicadores" y "indicadores_evaluacion": Busca y redacta los Indicadores de Evaluación oficiales del Currículo Priorizado vinculados a esas destrezas, incluyendo obligatoriamente su código oficial exacto (ej. I.M.2.2.3., I.CN.2.9.1., I.LL.4.7.1., I.CS.3.2.1.).
 4. "estrategias" y "estrategias_metodologicas": Redacta actividades prácticas y detalladas organizadas obligatoriamente en los 3 momentos de la metodología **ACC (Anticipación, Construcción y Consolidación)** articulados con los principios del **DUA** ([DUA-X.X]) y el **Ciclo ERCA** (Experiencia, Reflexión, Conceptualización y Aplicación):
-   - **Anticipación (ERCA: Experiencia y Reflexión):** Dinámica lúdica o vivencial de activación y preguntas problematizadoras de saberes previos.
-   - **Construcción (ERCA: Conceptualización):** Modelado docente, análisis guiado, trabajo colaborativo y sistematización conceptual con múltiples formas de representación (DUA).
-   - **Consolidación (ERCA: Aplicación):** Transferencia práctica del aprendizaje mediante retos graduados, producciones estudiantiles y cierre metacognitivo (DUA).
+  - **Anticipación (ERCA: Experiencia y Reflexión):** Dinámica lúdica o vivencial de activación y preguntas problematizadoras de saberes previos.
+  - **Construcción (ERCA: Conceptualización):** Modelado docente, análisis guiado, trabajo colaborativo y sistematización conceptual con múltiples formas de representación (DUA).
+  - **Consolidación (ERCA: Aplicación):** Transferencia práctica del aprendizaje mediante retos graduados, producciones estudiantiles y cierre metacognitivo (DUA).
 5. "recursos": Lista de materiales concretos, recursos digitales y textos escolares del MINEDUC.
 6. "evaluacion" y "actividades_evaluativas": Técnicas e instrumentos de evaluación variados y coherentes con el indicador.
 
@@ -913,11 +1079,16 @@ JSON exacto (rellena TODAS las claves sin excepción):
       jsonText = await generarConIA(promptText, 4500)
     }
 
-    const jsonLimpio = jsonText.replace(/```json/g, '').replace(/```/g, '').trim()
-    const objetoParseado = JSON.parse(jsonLimpio)
-    
-    return NextResponse.json(objetoParseado)
+    const objetoParseado = parsearJsonSeguro(jsonText)
 
+    if (requiereSemanas && (!Array.isArray(objetoParseado?.semanas) || objetoParseado.semanas.length === 0)) {
+      return NextResponse.json(
+        { error: 'La respuesta de la IA llegó incompleta sin semanas válidas. Tu cupo no fue consumido.' },
+        { status: 502 }
+      )
+    }
+
+    return NextResponse.json(objetoParseado)
   } catch (error: any) {
     console.error('Error en API route IA:', error)
     return NextResponse.json({ error: error.message || 'Error interno al procesar con la IA' }, { status: 500 })

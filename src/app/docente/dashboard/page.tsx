@@ -38,6 +38,16 @@ interface AlertaEstudiante {
   promedio: number
 }
 
+interface AccesoDirecto {
+  name: string
+  subtitle: string
+  path: string
+  group: 'Aula' | 'Planificación' | 'Informes' | 'Soporte'
+  accent: 'indigo' | 'teal' | 'amber' | 'rose'
+  isNew?: boolean
+  icon: React.ReactNode
+}
+
 type FiltroTrimestre = 'Todos' | 'Trimestre 1' | 'Trimestre 2' | 'Trimestre 3'
 
 function normalizarTrimestre(valor: any): Exclude<FiltroTrimestre, 'Todos'> {
@@ -51,6 +61,229 @@ function normalizarTrimestre(valor: any): Exclude<FiltroTrimestre, 'Todos'> {
   return 'Trimestre 1'
 }
 
+const ACCESOS_DIRECTOS: AccesoDirecto[] = [
+  {
+    name: 'Dashboard',
+    subtitle: 'Vista general del aula',
+    path: '/docente',
+    group: 'Aula',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
+    ),
+  },
+  {
+    name: 'Calificaciones',
+    subtitle: 'Notas, insumos y sumativas',
+    path: '/docente/calificaciones',
+    group: 'Aula',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
+    ),
+  },
+  {
+    name: 'Asistencia',
+    subtitle: 'Faltas y atrasos diarios',
+    path: '/docente/asistencia',
+    group: 'Aula',
+    accent: 'teal',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012-2m-6 9l2 2 4-4"></path></svg>
+    ),
+  },
+  {
+    name: 'Control Disciplina',
+    subtitle: 'Incidencias y méritos',
+    path: '/docente/disciplina',
+    group: 'Aula',
+    accent: 'amber',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+    ),
+  },
+  {
+    name: 'Nómina (Estudiantes)',
+    subtitle: 'Registro y exportación',
+    path: '/docente/estudiantes',
+    group: 'Aula',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
+    ),
+  },
+  {
+    name: 'NEE Estudiantes',
+    subtitle: 'Adaptaciones curriculares',
+    path: '/docente/nee-docente',
+    group: 'Aula',
+    accent: 'teal',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
+    ),
+  },
+  {
+    name: 'Recomendaciones y Tutores',
+    subtitle: 'Comportamiento y tutoría',
+    path: '/docente/calificaciones/comportamiento-recomendaciones',
+    group: 'Aula',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"></path></svg>
+    ),
+  },
+  {
+    name: 'Supletorios',
+    subtitle: 'Evaluaciones de recuperación',
+    path: '/docente/calificaciones/supletorios',
+    group: 'Aula',
+    accent: 'rose',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+    ),
+  },
+  {
+    name: 'Mis planificaciones',
+    subtitle: 'Microcurriculares guardadas',
+    path: '/docente/planificador',
+    group: 'Planificación',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012-2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+    ),
+  },
+  {
+    name: 'Planificador Piloto',
+    subtitle: 'Competencias Zona 6',
+    path: '/docente/planificadorpiloto',
+    group: 'Planificación',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path></svg>
+    ),
+  },
+  {
+    name: 'Planificador Inicial',
+    subtitle: 'Inicial y Preparatoria',
+    path: '/docente/planificadorinicial',
+    group: 'Planificación',
+    accent: 'teal',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
+    ),
+  },
+  {
+    name: 'Proyectos Interdisciplinares',
+    subtitle: 'Trabajo integrado por áreas',
+    path: '/docente/proyecto-interdisciplinar',
+    group: 'Planificación',
+    accent: 'amber',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z"></path></svg>
+    ),
+  },
+  {
+    name: 'Consolidado Trimestral',
+    subtitle: 'Informe • Promedios por área',
+    path: '/docente/calificaciones/consolidado',
+    group: 'Informes',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"></path></svg>
+    ),
+  },
+  {
+    name: 'Sábana Trimestral',
+    subtitle: 'Informe • Cuadro general',
+    path: '/docente/calificaciones/sabana-trimestral',
+    group: 'Informes',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+    ),
+  },
+  {
+    name: 'Reporte notas',
+    subtitle: 'Informe • Calificaciones PDF',
+    path: '/docente/calificaciones/reportes',
+    group: 'Informes',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+    ),
+  },
+  {
+    name: 'Reporte asistencia',
+    subtitle: 'Informe • Asistencia mensual',
+    path: '/docente/asistencia/reportes',
+    group: 'Informes',
+    accent: 'teal',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
+    ),
+  },
+  {
+    name: 'Informe del trimestre',
+    subtitle: 'Informe • Cierre trimestral',
+    path: '/docente/calificaciones/informe-final',
+    group: 'Informes',
+    accent: 'amber',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+    ),
+  },
+  {
+    name: 'Comunidad',
+    subtitle: 'Nuevo • Banco de recursos docentes',
+    path: '/docente/comunidad',
+    group: 'Soporte',
+    accent: 'teal',
+    isNew: true,
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+    ),
+  },
+  {
+    name: 'Tutoriales del Sistema',
+    subtitle: 'Guías rápidas en video',
+    path: '/docente/tutoriales',
+    group: 'Soporte',
+    accent: 'indigo',
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+    ),
+  },
+]
+
+function estilosAcento(accent: AccesoDirecto['accent']) {
+  switch (accent) {
+    case 'teal':
+      return {
+        badgeBg: 'bg-[#45b3a5] text-white shadow-sm shadow-[#45b3a5]/30',
+        hoverBorder: 'hover:border-[#45b3a5]/60',
+        arrow: 'group-hover:text-[#0f766e]',
+      }
+    case 'amber':
+      return {
+        badgeBg: 'bg-[#f6c358] text-[#3d2c02] shadow-sm shadow-[#f6c358]/35',
+        hoverBorder: 'hover:border-[#f6c358]',
+        arrow: 'group-hover:text-[#855d11]',
+      }
+    case 'rose':
+      return {
+        badgeBg: 'bg-[#de5860] text-white shadow-sm shadow-[#de5860]/30',
+        hoverBorder: 'hover:border-[#de5860]/60',
+        arrow: 'group-hover:text-[#b91c1c]',
+      }
+    default:
+      return {
+        badgeBg: 'bg-[#4b4c99] text-white shadow-sm shadow-[#4b4c99]/30',
+        hoverBorder: 'hover:border-[#4b4c99]/55',
+        arrow: 'group-hover:text-[#4b4c99]',
+      }
+  }
+}
+
 export default function DocenteDashboardPage() {
   const router = useRouter()
 
@@ -60,6 +293,8 @@ export default function DocenteDashboardPage() {
   const [institucionNombre, setInstitucionNombre] = useState('')
   const [anioActivo, setAnioActivo] = useState('')
   const [misAsignaciones, setMisAsignaciones] = useState<any[]>([])
+  const [filtroGrupoAcceso, setFiltroGrupoAcceso] = useState<'Todos' | AccesoDirecto['group']>('Todos')
+  const [mostrarPromoComunidad, setMostrarPromoComunidad] = useState(true)
 
   // Datos base para recalcular alertas al cambiar de trimestre
   const [estudiantesActivos, setEstudiantesActivos] = useState<any[]>([])
@@ -382,6 +617,11 @@ export default function DocenteDashboardPage() {
   const trazoAlerta = Math.max(0, (porcentajeAlerta / 100) * circunferencia - gapEntreSegmentos)
   const trazoSinAlerta = Math.max(0, (porcentajeSinAlerta / 100) * circunferencia - gapEntreSegmentos)
 
+  const accesosFiltrados =
+    filtroGrupoAcceso === 'Todos'
+      ? ACCESOS_DIRECTOS
+      : ACCESOS_DIRECTOS.filter((item) => item.group === filtroGrupoAcceso)
+
   if (cargando) {
     return (
       <div className="flex h-full min-h-[60vh] items-center justify-center">
@@ -459,6 +699,48 @@ export default function DocenteDashboardPage() {
         document.body
       )}
 
+      {/* LEYENDA PROMOCIONAL DE COMUNIDAD (NUEVA OPCIÓN) */}
+      {mostrarPromoComunidad && (
+        <div className="rounded-3xl bg-gradient-to-r from-[#4b4c99] via-[#3c3e85] to-[#2c7d73] text-white p-5 md:p-6 shadow-md border border-white/15 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="w-13 h-13 rounded-2xl bg-[#f6c358] text-[#262161] flex items-center justify-center shrink-0 shadow-sm">
+              <svg className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth="2.3" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+              </svg>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#f6c358] text-[#262161] font-black text-[10px] uppercase tracking-wider">
+                  Nueva opción
+                </span>
+                <h2 className="text-sm md:text-base font-black tracking-tight">
+                  ¡Ya está disponible Comunidad Educamet!
+                </h2>
+              </div>
+              <p className="text-xs text-indigo-100/95 font-medium max-w-2xl leading-relaxed">
+                Explora, comparte y descarga planificaciones, guías y recursos pedagógicos creados por otros docentes en un solo lugar.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 w-full md:w-auto justify-end shrink-0">
+            <button
+              type="button"
+              onClick={() => setMostrarPromoComunidad(false)}
+              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-indigo-100 text-xs font-bold transition cursor-pointer"
+            >
+              Ocultar
+            </button>
+            <Link
+              href="/docente/comunidad"
+              className="px-4 py-2 rounded-xl bg-[#f6c358] hover:bg-[#f8cc70] text-[#262161] text-xs font-black uppercase tracking-wider transition shadow-xs"
+            >
+              Explorar Comunidad →
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* 1. CABECERA DE BIENVENIDA + PULSO RÁPIDO DEL AULA */}
       <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -479,9 +761,18 @@ export default function DocenteDashboardPage() {
 
           <div className="flex items-center gap-2.5 flex-wrap">
             <Link
-              href="/docente/comunidad"
-              className="px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-xs transition"
+              href="/docente/calificaciones/informe-final"
+              className="px-3.5 py-2 rounded-xl bg-[#4b4c99] hover:bg-[#3d3e82] text-white font-bold text-xs transition"
             >
+              Informe del trimestre
+            </Link>
+            <Link
+              href="/docente/comunidad"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-xs transition"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-[#45b3a5] text-white text-[9px] font-black uppercase">
+                Nuevo
+              </span>
               Banco Comunidad
             </Link>
             <Link
@@ -493,132 +784,134 @@ export default function DocenteDashboardPage() {
           </div>
         </div>
 
-        {/* Métricas clave del aula al iniciar */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-100">
-          <div className="bg-slate-50 px-3.5 py-3 rounded-2xl border border-slate-200/80">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Mis Alumnos</p>
-            <p className="text-base font-black text-slate-900 mt-0.5">{totalEstudiantes}</p>
+        {/* Métricas clave con jerarquía asimétrica: porcentajes y totales al frente */}
+        <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100 items-stretch">
+          <div className="bg-slate-50/90 px-4 py-3.5 rounded-2xl border border-slate-200/80 col-span-1 sm:col-span-2 lg:col-span-3 flex flex-col justify-between">
+            <p className="text-[9.5px] font-semibold text-slate-400 uppercase tracking-wide">Alumnos</p>
+            <p className="text-2xl sm:text-3xl font-black text-slate-900 tabular-nums leading-none mt-2">
+              {totalEstudiantes}
+            </p>
           </div>
 
           <div
-            style={{ backgroundColor: 'rgba(200, 35, 51, 0.07)', borderColor: 'rgba(200, 35, 51, 0.3)' }}
-            className="px-3.5 py-3 rounded-2xl border"
+            style={{ backgroundColor: 'rgba(200, 35, 51, 0.06)', borderColor: 'rgba(200, 35, 51, 0.28)' }}
+            className="px-4 py-3.5 rounded-2xl border col-span-1 sm:col-span-4 lg:col-span-4 flex flex-col justify-between"
           >
-            <p className="text-[10px] font-extrabold text-[#b91c1c] uppercase tracking-wider">
-              Alerta (&lt; 8.0) • {trimestreAlerta === 'Todos' ? 'General' : trimestreAlerta.replace('Trimestre ', 'T')}
-            </p>
-            <p className="text-base font-black text-[#b91c1c] mt-0.5">
-              {cantidadAlerta} <span className="text-xs font-extrabold">({porcentajeAlerta}%)</span>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[9.5px] font-bold text-[#991b1b] uppercase tracking-wide truncate">
+                Alerta &lt; 8.0 • {trimestreAlerta === 'Todos' ? 'General' : trimestreAlerta.replace('Trimestre ', 'T')}
+              </p>
+              <span className="px-2 py-0.5 rounded-md bg-[#c82333] text-white text-[11px] font-black tabular-nums shrink-0">
+                {porcentajeAlerta}%
+              </span>
+            </div>
+            <div className="flex items-baseline gap-2 mt-2">
+              <p className="text-2xl sm:text-3xl font-black text-[#b91c1c] tabular-nums leading-none">
+                {cantidadAlerta}
+              </p>
+              <span className="text-[11px] font-semibold text-[#991b1b]/80">estudiantes</span>
+            </div>
+          </div>
+
+          <div className="bg-slate-50/70 px-3.5 py-3 rounded-2xl border border-slate-200/70 col-span-1 sm:col-span-2 lg:col-span-2 flex flex-col justify-between">
+            <p className="text-[9.5px] font-medium text-slate-400 uppercase tracking-wide truncate">Faltas / Atrasos</p>
+            <p className="text-lg sm:text-xl font-extrabold text-slate-800 tabular-nums leading-none mt-2.5">
+              {resumenAula.faltasHoy}
+              <span className="text-xs font-medium text-slate-400 mx-1">/</span>
+              <span className="text-sm font-bold text-slate-600">{resumenAula.atrasosHoy}</span>
             </p>
           </div>
 
-          <div className="bg-slate-50 px-3.5 py-3 rounded-2xl border border-slate-200/80">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Faltas / Atrasos Hoy</p>
-            <p className="text-base font-black text-slate-900 mt-0.5">
-              {resumenAula.faltasHoy} <span className="text-xs font-semibold text-slate-500">/ {resumenAula.atrasosHoy}</span>
+          <div className="bg-slate-50/70 px-3.5 py-3 rounded-2xl border border-slate-200/70 col-span-1 sm:col-span-2 lg:col-span-2 flex flex-col justify-between">
+            <p className="text-[9.5px] font-medium text-slate-400 uppercase tracking-wide truncate">Planes</p>
+            <p className="text-lg sm:text-xl font-extrabold text-[#4b4c99] tabular-nums leading-none mt-2.5">
+              {resumenAula.totalPlanificaciones}
             </p>
           </div>
 
-          <div className="bg-slate-50 px-3.5 py-3 rounded-2xl border border-slate-200/80">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Planificaciones</p>
-            <p className="text-base font-black text-[#4b4c99] mt-0.5">{resumenAula.totalPlanificaciones}</p>
-          </div>
-
-          <div className="bg-slate-50 px-3.5 py-3 rounded-2xl border border-slate-200/80 col-span-2 sm:col-span-1">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Registros NEE</p>
-            <p className="text-base font-black text-[#0f766e] mt-0.5">{resumenAula.totalNee}</p>
+          <div className="bg-slate-50/70 px-3 py-3 rounded-2xl border border-slate-200/70 col-span-2 sm:col-span-2 lg:col-span-1 flex flex-col justify-between">
+            <p className="text-[9.5px] font-medium text-slate-400 uppercase tracking-wide truncate">NEE</p>
+            <p className="text-lg sm:text-xl font-extrabold text-[#0f766e] tabular-nums leading-none mt-2.5">
+              {resumenAula.totalNee}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* 2. TARJETAS DE ACCESOS RÁPIDOS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-
-        <Link
-          href="/docente/calificaciones"
-          className="group bg-white p-6 rounded-3xl border border-slate-200/80 shadow-2xs hover:shadow-md transition-all duration-300 flex flex-col justify-between"
-        >
+      {/* 2. ACCESOS DIRECTOS DE TODO EL SISTEMA */}
+      <section className="bg-white p-5 md:p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
           <div>
-            <div
-              style={{ backgroundColor: '#4b4c99' }}
-              className="w-12 h-12 rounded-2xl text-white flex items-center justify-center mb-4 shadow-sm group-hover:scale-105 transition-transform"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
-              </svg>
-            </div>
-            <h2 className="font-bold text-slate-900 text-sm tracking-tight group-hover:text-[#4b4c99] transition-colors">Calificaciones</h2>
-            <p className="text-[11px] text-slate-500 mt-1 leading-relaxed font-medium">Registrar notas, tareas, lecciones y evaluaciones sumativas.</p>
+            <h2 className="font-black text-slate-900 text-xs sm:text-sm uppercase tracking-wide">
+              Accesos Directos del Sistema
+            </h2>
+            <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+              Abre cualquier módulo, planificador o informe en un clic.
+            </p>
           </div>
-          <div style={{ color: '#4b4c99' }} className="mt-4 flex items-center text-[11px] font-bold gap-1">
-            <span>Acceder al módulo</span> →
-          </div>
-        </Link>
 
-        <Link
-          href="/docente/asistencia"
-          className="group bg-white p-6 rounded-3xl border border-slate-200/80 shadow-2xs hover:shadow-md transition-all duration-300 flex flex-col justify-between"
-        >
-          <div>
-            <div
-              style={{ backgroundColor: '#0f766e' }}
-              className="w-12 h-12 rounded-2xl text-white flex items-center justify-center mb-4 shadow-sm group-hover:scale-105 transition-transform"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012-2m-6 9l2 2 4-4"></path>
-              </svg>
-            </div>
-            <h2 className="font-bold text-slate-900 text-sm tracking-tight group-hover:text-[#0f766e] transition-colors">Control de Asistencia</h2>
-            <p className="text-[11px] text-slate-500 mt-1 leading-relaxed font-medium">Llevar el registro diario de faltas y atrasos.</p>
+          <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filtrar accesos directos">
+            {(['Todos', 'Aula', 'Planificación', 'Informes', 'Soporte'] as const).map((grupo) => {
+              const activo = filtroGrupoAcceso === grupo
+              return (
+                <button
+                  key={grupo}
+                  type="button"
+                  onClick={() => setFiltroGrupoAcceso(grupo)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer border ${
+                    activo
+                      ? 'bg-[#4b4c99] text-white border-[#4b4c99]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {grupo}
+                </button>
+              )
+            })}
           </div>
-          <div style={{ color: '#0f766e' }} className="mt-4 flex items-center text-[11px] font-bold gap-1">
-            <span>Acceder al módulo</span> →
-          </div>
-        </Link>
+        </div>
 
-        <Link
-          href="/docente/planificador"
-          className="group bg-white p-6 rounded-3xl border border-slate-200/80 shadow-2xs hover:shadow-md transition-all duration-300 flex flex-col justify-between"
-        >
-          <div>
-            <div
-              style={{ backgroundColor: '#4b4c99' }}
-              className="w-12 h-12 rounded-2xl text-white flex items-center justify-center mb-4 shadow-sm group-hover:scale-105 transition-transform"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
-              </svg>
-            </div>
-            <h2 className="font-bold text-slate-900 text-sm tracking-tight group-hover:text-[#4b4c99] transition-colors">Planificador Curricular</h2>
-            <p className="text-[11px] text-slate-500 mt-1 leading-relaxed font-medium">Crear planificaciones regulares y piloto por competencias.</p>
-          </div>
-          <div style={{ color: '#4b4c99' }} className="mt-4 flex items-center text-[11px] font-bold gap-1">
-            <span>Acceder al módulo</span> →
-          </div>
-        </Link>
-
-        <Link
-          href="/docente/disciplina"
-          className="group bg-white p-6 rounded-3xl border border-slate-200/80 shadow-2xs hover:shadow-md transition-all duration-300 flex flex-col justify-between"
-        >
-          <div>
-            <div
-              style={{ backgroundColor: '#f6c358', color: '#3d2c02' }}
-              className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-105 transition-transform font-black"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
-              </svg>
-            </div>
-            <h2 className="font-bold text-slate-900 text-sm tracking-tight group-hover:text-[#966b14] transition-colors">Control Disciplina</h2>
-            <p className="text-[11px] text-slate-500 mt-1 leading-relaxed font-medium">Registrar incidencias, reportes verbales y méritos estudiantiles.</p>
-          </div>
-          <div style={{ color: '#966b14' }} className="mt-4 flex items-center text-[11px] font-bold gap-1">
-            <span>Acceder al módulo</span> →
-          </div>
-        </Link>
-
-      </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
+          {accesosFiltrados.map((item) => {
+            const estilo = estilosAcento(item.accent)
+            return (
+              <Link
+                key={item.path}
+                href={item.path}
+                className={`group relative flex items-center gap-3.5 p-4 rounded-2xl transition-all duration-200 border ${
+                  item.isNew
+                    ? 'bg-[#45b3a5]/[0.07] hover:bg-[#45b3a5]/[0.12] border-[#45b3a5]/50 ring-1 ring-[#45b3a5]/25'
+                    : `bg-slate-50/75 hover:bg-white border-slate-200/80 ${estilo.hoverBorder}`
+                } hover:shadow-sm`}
+              >
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${estilo.badgeBg}`}
+                >
+                  {item.icon}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-extrabold text-slate-900 truncate group-hover:text-[#4b4c99] transition-colors">
+                      {item.name}
+                    </p>
+                    {item.isNew && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-[#f6c358] text-[#262161] text-[9px] font-black uppercase tracking-wider shrink-0">
+                        Nuevo
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10.5px] text-slate-600 font-medium truncate mt-0.5">
+                    {item.subtitle}
+                  </p>
+                </div>
+                <span className={`text-sm font-black text-slate-400 transition-colors shrink-0 ${estilo.arrow}`}>
+                  →
+                </span>
+              </Link>
+            )
+          })}
+        </div>
+      </section>
 
       {/* 3. SECCIÓN DE ALERTAS POR TRIMESTRE, GRÁFICO ACCESIBLE Y CURSOS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -666,7 +959,6 @@ export default function DocenteDashboardPage() {
             <div className="flex items-center gap-4">
               <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
                 <svg viewBox="0 0 110 110" className="w-28 h-28 -rotate-90" aria-label="Gráfico de estudiantes en alerta">
-                  {/* Fondo neutro */}
                   <circle
                     cx="55"
                     cy="55"
@@ -675,7 +967,6 @@ export default function DocenteDashboardPage() {
                     stroke="#e2e8f0"
                     strokeWidth="18"
                   />
-                  {/* Segmento Sin Alerta (>= 8.0) */}
                   {totalEstudiantes > 0 && porcentajeSinAlerta > 0 && (
                     <circle
                       cx="55"
@@ -688,7 +979,6 @@ export default function DocenteDashboardPage() {
                       strokeDashoffset={-trazoAlerta}
                     />
                   )}
-                  {/* Segmento En Alerta (< 8.0) */}
                   {totalEstudiantes > 0 && porcentajeAlerta > 0 && (
                     <circle
                       cx="55"
@@ -730,7 +1020,6 @@ export default function DocenteDashboardPage() {
               </div>
             </div>
 
-            {/* Barra horizontal de apoyo visual */}
             <div className="space-y-1">
               <div className="flex justify-between text-[11px] font-bold text-slate-700">
                 <span>Proporción sobre {totalEstudiantes} alumnos</span>
@@ -745,7 +1034,6 @@ export default function DocenteDashboardPage() {
             </div>
           </div>
 
-          {/* Lista de Estudiantes en Alerta para el Trimestre Elegido */}
           <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
             {estudiantesRiesgo.length === 0 ? (
               <div className="text-center py-6 bg-slate-50 rounded-2xl border border-slate-200">
@@ -814,7 +1102,6 @@ export default function DocenteDashboardPage() {
             </div>
           </div>
 
-          {/* Actividad reciente de disciplina / seguimiento */}
           <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-6 space-y-3.5">
             <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
               <h2 className="font-bold text-slate-900 text-xs uppercase tracking-wide">

@@ -10,6 +10,7 @@ export default function GestionEstudiantesPage() {
   const [cargando, setCargando] = useState(true)
   const [procesando, setProcesando] = useState(false)
   const [generandoPdf, setGenerandoPdf] = useState(false)
+  const [generandoExcel, setGenerandoExcel] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null)
 
   const [institucionId, setInstitucionId] = useState('')
@@ -18,7 +19,7 @@ export default function GestionEstudiantesPage() {
   const [logoUrl, setLogoUrl] = useState('')
   const [esAutoridad, setEsAutoridad] = useState(false)
   const [userId, setUserId] = useState('')
-  
+
   const [anioLectivoVigente, setAnioLectivoVigente] = useState('')
   const [periodosDisponibles, setPeriodosDisponibles] = useState<string[]>([])
   const [anosCerrados, setAnosCerrados] = useState<string[]>([])
@@ -130,15 +131,15 @@ export default function GestionEstudiantesPage() {
     if (asignacionesValidas.length > 0) {
       const primeraAsignacion = asignacionesValidas[0]
       const primeraJornada = primeraAsignacion.jornada || 'MATUTINA'
-      
+
       setFiltroJornada(primeraJornada)
       setJornadaForm(primeraJornada)
-      
+
       const gradosDeJornada = Array.from(new Set(asignacionesValidas.filter(a => (a.jornada || 'MATUTINA') === primeraJornada).map(a => a.grado_curso)))
       if (gradosDeJornada.length > 0) {
         setGrado(gradosDeJornada[0])
         setFiltroGrado(gradosDeJornada[0])
-        
+
         const paralelosDeGrado = asignacionesValidas.filter(a => (a.jornada || 'MATUTINA') === primeraJornada && a.grado_curso === gradosDeJornada[0])
         if (paralelosDeGrado.length > 0) {
           setParalelo(paralelosDeGrado[0].paralelo)
@@ -166,7 +167,7 @@ export default function GestionEstudiantesPage() {
   const detectarSubnivel = (gradoStr: string) => {
     if (['Inicial 1', 'Inicial 2'].includes(gradoStr)) {
       return 'Inicial'
-    } else if(['1ero Grado EGB'].includes(gradoStr)) {
+    } else if (['1ero Grado EGB'].includes(gradoStr)) {
       return 'Preparatoria'
     } else if (['2do Grado EGB', '3ro Grado EGB', '4to Grado EGB'].includes(gradoStr)) {
       return 'Básica Elemental'
@@ -255,7 +256,7 @@ export default function GestionEstudiantesPage() {
       return
     }
     if (esAnioCerrado) {
-      alert('🔒 Este año lectivo está cerrado.')
+      alert('Este año lectivo está cerrado.')
       return
     }
 
@@ -292,7 +293,7 @@ export default function GestionEstudiantesPage() {
   }
 
   const handleCargaMasiva = async () => {
-    if (esAnioCerrado) return alert('🔒 Periodo cerrado.')
+    if (esAnioCerrado) return alert('Periodo cerrado.')
     if (!textoMasivo.trim()) return
 
     setProcesando(true)
@@ -345,7 +346,7 @@ export default function GestionEstudiantesPage() {
   }
 
   const handleToggleEstado = async (id: string, estadoActual: string) => {
-    if (esAnioCerrado) return alert('🔒 Periodo cerrado.')
+    if (esAnioCerrado) return alert('Periodo cerrado.')
     const nuevoEstado = estadoActual === 'activo' ? 'retirado' : 'activo'
     const { error } = await supabase
       .from('estudiantes')
@@ -404,7 +405,7 @@ export default function GestionEstudiantesPage() {
   }
 
   const handleEliminarEstudiante = async (id: string) => {
-    if (esAnioCerrado) return alert('🔒 Periodo cerrado.')
+    if (esAnioCerrado) return alert('Periodo cerrado.')
     if (!confirm('¿Estás seguro de eliminar permanentemente a este estudiante?')) return
 
     try {
@@ -435,6 +436,52 @@ export default function GestionEstudiantesPage() {
       })
     } catch (e) {
       return null
+    }
+  }
+
+  const generarExcelListaEstudiantes = async () => {
+    if (estudiantesFiltrados.length === 0) {
+      alert('No hay estudiantes para exportar con los filtros actuales.')
+      return
+    }
+
+    setGenerandoExcel(true)
+    try {
+      const XLSX = await import('xlsx')
+
+      const filas = estudiantesFiltrados.map((est, index) => ({
+        'Nº': index + 1,
+        'Cédula': est.cedula || 'S/N',
+        'Apellidos y Nombres': `${est.apellidos || ''} ${est.nombres || ''}`.trim(),
+        'Jornada': (est.jornada || filtroJornada || 'MATUTINA').toUpperCase(),
+        'Grado / Curso': est.grado_curso || filtroGrado || '',
+        'Paralelo': est.paralelo || filtroParalelo || '',
+        'Estado': est.estado ? est.estado.toUpperCase() : 'ACTIVO',
+        'Año Lectivo': anioLectivoVigente || '',
+      }))
+
+      const worksheet = XLSX.utils.json_to_sheet(filas)
+      worksheet['!cols'] = [
+        { wch: 6 },
+        { wch: 16 },
+        { wch: 38 },
+        { wch: 14 },
+        { wch: 20 },
+        { wch: 12 },
+        { wch: 12 },
+        { wch: 16 },
+      ]
+
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Nomina')
+
+      const nombreArchivo = `Nomina_${(filtroGrado || 'Todos').replace(/\s+/g, '_')}_Paralelo_${filtroParalelo || 'Todos'}_${anioLectivoVigente || 'Periodo'}.xlsx`
+      XLSX.writeFile(workbook, nombreArchivo)
+    } catch (e) {
+      console.error(e)
+      alert('Error al generar el archivo Excel de la nómina.')
+    } finally {
+      setGenerandoExcel(false)
     }
   }
 
@@ -530,7 +577,7 @@ export default function GestionEstudiantesPage() {
     const cumpleJornada = estJornada === filtroJornada.toUpperCase()
     const cumpleGrado = !filtroGrado || (e.grado_curso || '').trim() === filtroGrado.trim()
     const cumpleParalelo = !filtroParalelo || (e.paralelo || 'A').trim().toUpperCase() === filtroParalelo.trim().toUpperCase()
-    
+
     return cumpleJornada && cumpleGrado && cumpleParalelo
   })
 
@@ -547,11 +594,11 @@ export default function GestionEstudiantesPage() {
 
   return (
     <div className="space-y-6 pb-12 selection:bg-[#4b4c99] selection:text-white font-sans">
-      
+
       {/* ENCABEZADO INSTITUCIONAL */}
       <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <span 
+          <span
             style={{ color: '#4b4c99', backgroundColor: 'rgba(75, 76, 153, 0.08)', borderColor: 'rgba(75, 76, 153, 0.2)' }}
             className="font-bold text-[10px] px-3 py-1 rounded-xl uppercase tracking-wider border shadow-2xs inline-block"
           >
@@ -579,17 +626,28 @@ export default function GestionEstudiantesPage() {
                 className="bg-transparent text-xs font-bold outline-none cursor-pointer"
               >
                 {periodosDisponibles.map((p) => (
-                  <option key={p} value={p} className="text-slate-900 font-bold bg-white">{p} {anosCerrados.includes(p) ? '🔒 (Cerrado)' : ''}</option>
+                  <option key={p} value={p} className="text-slate-900 font-bold bg-white">
+                    {p} {anosCerrados.includes(p) ? '(Cerrado)' : ''}
+                  </option>
                 ))}
               </select>
             )}
           </div>
 
           <button
+            onClick={generarExcelListaEstudiantes}
+            disabled={generandoExcel || estudiantesFiltrados.length === 0}
+            style={{ backgroundColor: '#45b3a5' }}
+            className="px-4 py-2.5 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50 hover:opacity-95"
+          >
+            {generandoExcel ? 'Generando Excel...' : 'Descargar Nómina Excel'}
+          </button>
+
+          <button
             onClick={generarPDFListaEstudiantes}
             disabled={generandoPdf || estudiantesFiltrados.length === 0}
             style={{ backgroundColor: '#4b4c99' }}
-            className="px-4 py-2.5 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50"
+            className="px-4 py-2.5 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50 hover:opacity-95"
           >
             {generandoPdf ? 'Generando PDF...' : 'Descargar Nómina PDF'}
           </button>
@@ -606,7 +664,7 @@ export default function GestionEstudiantesPage() {
       </div>
 
       {esAnioCerrado && (
-        <div 
+        <div
           style={{ backgroundColor: 'rgba(222, 88, 96, 0.08)', borderColor: 'rgba(222, 88, 96, 0.3)', color: '#9b2c2c' }}
           className="border p-4 rounded-2xl text-xs font-bold flex items-center justify-between shadow-2xs"
         >
@@ -616,7 +674,7 @@ export default function GestionEstudiantesPage() {
       )}
 
       {periodosDisponibles.length === 0 && (
-        <div 
+        <div
           style={{ backgroundColor: 'rgba(246, 195, 88, 0.1)', borderColor: 'rgba(246, 195, 88, 0.4)', color: '#855d11' }}
           className="border p-4 rounded-2xl text-xs font-bold shadow-2xs"
         >
@@ -633,12 +691,12 @@ export default function GestionEstudiantesPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
+
         {/* FORMULARIO DE REGISTRO INDIVIDUAL */}
         {!esAnioCerrado && periodosDisponibles.length > 0 && (
           <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4 h-fit">
             <h2 className="font-bold text-slate-900 text-xs uppercase tracking-wide">Registrar Estudiante ({anioLectivoVigente})</h2>
-            
+
             <form onSubmit={handleCrearEstudiante} className="space-y-3.5 text-xs">
               <div>
                 <label className="block text-slate-700 font-bold uppercase mb-1.5">Cédula (Opcional)</label>
@@ -960,7 +1018,7 @@ export default function GestionEstudiantesPage() {
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wide">📋 Carga Masiva (Jornada: {jornadaForm})</h2>
+              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wide">Carga Masiva (Jornada: {jornadaForm})</h2>
               <button onClick={() => setMostrarModalMasivo(false)} className="text-slate-400 font-bold hover:text-slate-600 cursor-pointer">✕</button>
             </div>
 
