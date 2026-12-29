@@ -1001,6 +1001,39 @@ Devuelve EXCLUSIVAMENTE este JSON válido:
 }`
 
       jsonText = await generarConIA(promptText, 12000)
+      let parsedPiloto = parsearJsonSeguro(jsonText)
+
+      const semanasActuales: any[] = Array.isArray(parsedPiloto?.semanas)
+        ? parsedPiloto.semanas
+        : []
+
+      // Si el modelo entregó menos semanas de las solicitadas (ej. 7/8 de 12), completar las faltantes
+      if (semanasActuales.length > 0 && semanasActuales.length < totalSemanas) {
+        const faltantesDesde = semanasActuales.length + 1
+        const promptComplemento = `${promptText}
+
+CONTINUACIÓN OBLIGATORIA: Ya se generaron las semanas 1 a ${semanasActuales.length}.
+Devuelve ÚNICAMENTE un JSON con la clave "semanas" que contenga EXACTAMENTE las semanas faltantes desde la semana ${faltantesDesde} hasta la semana ${totalSemanas} (en total ${totalSemanas - semanasActuales.length} semanas), manteniendo la misma estructura, DUA, recursos y evaluación.`
+
+        try {
+          const extraJson = await generarConIA(promptComplemento, 12000)
+          const extraParsed = parsearJsonSeguro(extraJson)
+          if (Array.isArray(extraParsed?.semanas) && extraParsed.semanas.length > 0) {
+            parsedPiloto.semanas = [...semanasActuales, ...extraParsed.semanas].slice(0, totalSemanas)
+          }
+        } catch (errComp) {
+          console.warn('No se pudo completar semanas faltantes en un segundo pase:', errComp)
+        }
+      }
+
+      if (Array.isArray(parsedPiloto?.semanas)) {
+        parsedPiloto.semanas = parsedPiloto.semanas.map((s: any, idx: number) => ({
+          ...s,
+          numero: idx + 1,
+        }))
+      }
+
+      return NextResponse.json(parsedPiloto)
     } else if (tipoModelo === 'secuencia_inicial_preparatoria') {
       // (Se mantiene la estructura existente)
     } else if (tipoModelo === 'multigrado_eje') {
